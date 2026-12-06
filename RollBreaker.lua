@@ -1,6 +1,6 @@
 -- RollBreaker v4.0  —  Roll for Cars
 -- Drag-race PvP: precision-boost (fires ONCE per perfect zone entry), auto-collect, auto-draw
--- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/RollBreaker/main/RollBreaker.lua"))()
+-- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/shootingstar/main/RollBreaker.lua"))()
 
 --[[
   GAME MECHANICS (observed from gameplay):
