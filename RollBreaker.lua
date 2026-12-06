@@ -1,5 +1,5 @@
--- RollBreaker v3.0  —  Roll for Cars
--- Drag-race PvP: auto-boost, auto-collect, auto-draw
+-- RollBreaker v4.0  —  Roll for Cars
+-- Drag-race PvP: precision-boost (fires ONCE per perfect zone entry), auto-collect, auto-draw
 -- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/RollBreaker/main/RollBreaker.lua"))()
 
 --[[
@@ -36,9 +36,9 @@ end)
 if not ok then warn("[RollBreaker] Rayfield failed:", Rayfield) return end
 
 local Window = Rayfield:CreateWindow({
-    Name              = "RollBreaker  v3",
+    Name              = "RollBreaker  v4",
     LoadingTitle      = "RollBreaker",
-    LoadingSubtitle   = "Roll for Cars — Drag PvP",
+    LoadingSubtitle   = "Roll for Cars — Precision Boost",
     ConfigurationSaving = { Enabled = false },
     Discord           = { Enabled = false },
     KeySystem         = false,
@@ -230,13 +230,69 @@ local function checkRaceState()
 end
 
 -- ═══════════════════════════════════════════════════
+--  RPM GAUGE READER
+--  Tries to find the needle's current value so we can
+--  fire exactly once when it enters the perfect zone.
+-- ═══════════════════════════════════════════════════
+
+-- Needle rotation mapping:
+--   The gauge is a half-circle (180°).  Numbers 1–8 on the dial
+--   map roughly to rotations -90° (left/low) → +90° (right/high).
+--   Perfect zone ≈ numbers 6–7  →  rotation ≈ +35° to +70°
+--   Adjust RPM_ROT_MIN / RPM_ROT_MAX after running "Find RPM Needle" below.
+local RPM_ROT_MIN = 35    -- rotation degrees: enter perfect zone
+local RPM_ROT_MAX = 72    -- rotation degrees: exit perfect zone
+
+-- Direct value thresholds (if the game stores RPM as a plain number 1–8)
+local RPM_VAL_MIN = 5.5
+local RPM_VAL_MAX = 7.2
+
+local rpmNeedle   = nil   -- Frame/ImageLabel whose .Rotation = needle angle
+local rpmValue    = nil   -- NumberValue/IntValue whose .Value = RPM 1–8
+
+local function findRpmObjects()
+    rpmNeedle = nil; rpmValue = nil
+    local NEEDLE_KW = {"needle","arrow","indicator","pointer","hand","zeiger","rpm","rev"}
+    local VALUE_KW  = {"rpm","rev","speed","boost","gear"}
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        local n = v.Name:lower()
+        if not rpmNeedle and (v:IsA("ImageLabel") or v:IsA("Frame")) then
+            if matchKW(n, NEEDLE_KW) then rpmNeedle = v end
+        end
+        if not rpmValue and (v:IsA("NumberValue") or v:IsA("IntValue")) then
+            if matchKW(n, VALUE_KW) then rpmValue = v end
+        end
+    end
+end
+pcall(findRpmObjects)
+
+-- Returns true when the gauge is in the perfect zone
+local function inPerfectZone()
+    -- Method 1: direct value
+    if rpmValue then
+        local v = rpmValue.Value
+        return v >= RPM_VAL_MIN and v <= RPM_VAL_MAX
+    end
+    -- Method 2: needle rotation
+    if rpmNeedle then
+        local r = rpmNeedle.Rotation
+        return r >= RPM_ROT_MIN and r <= RPM_ROT_MAX
+    end
+    -- Method 3: no gauge found — return nil so caller can fallback
+    return nil
+end
+
+-- ═══════════════════════════════════════════════════
 --  STATE
 -- ═══════════════════════════════════════════════════
 local S = {
     autoBoost       = false,
-    boostRate       = 20,      -- fires per second during race
-    boostDelay      = 0.05,
-    boostOnlyInRace = true,    -- only fire when race HUD is visible
+    boostOnlyInRace = true,
+    -- precision mode: fires ONCE on zone entry, waits for exit before next fire
+    precisionMode   = true,
+    -- fallback timed mode: used when RPM gauge can't be read
+    -- empirically ≈0.22 s hits the sweet spot on a typical oscillating gauge
+    fallbackInterval = 0.22,
     autoDraw        = false,
     drawDelay       = 0.5,
     autoCollect     = false,
@@ -248,27 +304,56 @@ local S = {
     jumpPower       = 50,
 }
 
+-- precision state
+local wasInZone      = false   -- true while needle is inside the perfect band
+local zoneFired      = false   -- we already fired this entry — don't fire again
+local fallbackTimer  = 0
+
 -- ═══════════════════════════════════════════════════
 --  MAIN LOOPS
 -- ═══════════════════════════════════════════════════
-local timers = { boost=0, draw=0, collect=0 }
+local timers = { draw=0, collect=0 }
 
 RunService.Heartbeat:Connect(function(dt)
-    -- Boost loop
+
+    -- ── BOOST ────────────────────────────────────
     if S.autoBoost then
-        timers.boost = timers.boost + dt
-        if timers.boost >= S.boostDelay then
-            timers.boost = 0
-            if S.boostOnlyInRace then
-                inRace = checkRaceState()
-                if inRace then fireBoost() end
-            else
+        if S.boostOnlyInRace then
+            inRace = checkRaceState()
+            if not inRace then goto skipBoost end
+        end
+
+        local inZone = inPerfectZone()
+
+        if inZone == nil then
+            -- Can't read gauge → fallback timed mode
+            fallbackTimer = fallbackTimer + dt
+            if fallbackTimer >= S.fallbackInterval then
+                fallbackTimer = 0
                 fireBoost()
             end
+        else
+            -- Precision mode: fire exactly once per zone entry
+            if inZone then
+                if not wasInZone then
+                    -- just entered the zone
+                    wasInZone = true
+                    zoneFired = false
+                end
+                if not zoneFired then
+                    zoneFired = true
+                    fireBoost()
+                end
+            else
+                -- outside zone — reset so next entry fires again
+                wasInZone = false
+                zoneFired = false
+            end
         end
+        ::skipBoost::
     end
 
-    -- Auto draw
+    -- ── AUTO DRAW ────────────────────────────────
     if S.autoDraw then
         timers.draw = timers.draw + dt
         if timers.draw >= S.drawDelay then
@@ -277,7 +362,7 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Auto collect
+    -- ── AUTO COLLECT ─────────────────────────────
     if S.autoCollect then
         timers.collect = timers.collect + dt
         if timers.collect >= S.collectDelay then
@@ -286,7 +371,7 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Noclip
+    -- ── NOCLIP ───────────────────────────────────
     if S.noclip and char then
         for _, p in ipairs(char:GetDescendants()) do
             if p:IsA("BasePart") then p.CanCollide = false end
@@ -357,20 +442,22 @@ end)
 -- ─── BOOST (main tab) ─────────────────────────────
 local TabBoost = Window:CreateTab("Race Boost", "zap")
 
-TabBoost:CreateSection("Auto-Boost during Race")
+TabBoost:CreateSection("Precision Boost")
 
 TabBoost:CreateToggle({
-    Name         = "Auto Boost  (spams click during race)",
+    Name         = "Auto Boost  (fires ONCE per perfect zone entry)",
     CurrentValue = false,
     Flag         = "AutoBoost",
     Callback     = function(v)
-        S.autoBoost = v
+        S.autoBoost   = v
+        wasInZone     = false
+        zoneFired     = false
+        fallbackTimer = 0
         if v then
-            Rayfield:Notify({
-                Title   = "Auto Boost ON",
-                Content = S.boostRate.."/s | Only in race: "..tostring(S.boostOnlyInRace),
-                Duration = 4,
-            })
+            local mode = (rpmNeedle or rpmValue)
+                and "PRECISION — gauge detected"
+                or  "TIMED FALLBACK ("..S.fallbackInterval.."s) — run Find RPM Needle in Admin tab"
+            Rayfield:Notify({ Title="Auto Boost ON", Content=mode, Duration=6 })
         end
     end,
 })
@@ -382,36 +469,59 @@ TabBoost:CreateToggle({
     Callback     = function(v) S.boostOnlyInRace = v end,
 })
 
+TabBoost:CreateSection("Perfect Zone Calibration")
+
+TabBoost:CreateLabel("After 'Find RPM Needle' works, use these sliders to\nset where PERFEKT starts and ends on the gauge (degrees).")
+
 TabBoost:CreateSlider({
-    Name         = "Boost Rate  (clicks/second)",
-    Range        = {5, 60},
+    Name         = "Zone Enter — needle rotation MIN (°)",
+    Range        = {-90, 90},
     Increment    = 1,
-    CurrentValue = 20,
-    Flag         = "BoostRate",
-    Callback     = function(v)
-        S.boostRate  = v
-        S.boostDelay = 1 / v
+    CurrentValue = 35,
+    Flag         = "ZoneRotMin",
+    Callback     = function(v) RPM_ROT_MIN = v end,
+})
+
+TabBoost:CreateSlider({
+    Name         = "Zone Exit  — needle rotation MAX (°)",
+    Range        = {-90, 90},
+    Increment    = 1,
+    CurrentValue = 72,
+    Flag         = "ZoneRotMax",
+    Callback     = function(v) RPM_ROT_MAX = v end,
+})
+
+TabBoost:CreateSlider({
+    Name         = "Fallback Interval (s)  — when gauge unreadable",
+    Range        = {0.10, 1.0},
+    Increment    = 0.01,
+    CurrentValue = 0.22,
+    Flag         = "FallbackInterval",
+    Callback     = function(v) S.fallbackInterval = v end,
+})
+
+TabBoost:CreateSection("Debug")
+
+TabBoost:CreateButton({
+    Name     = "Check Needle State Now",
+    Callback = function()
+        local inZone = inPerfectZone()
+        local rot    = rpmNeedle and string.format("%.1f°", rpmNeedle.Rotation) or "not found"
+        local val    = rpmValue  and string.format("%.2f",  rpmValue.Value)     or "not found"
+        local msg    = "In zone: "..tostring(inZone)
+            .."\nNeedle rot: "..rot
+            .."\nRPM val: "..val
+            .."\nTotal fires: "..boostCount
+        print("[RollBreaker] "..msg)
+        Rayfield:Notify({Title="Needle State", Content=msg, Duration=6})
     end,
 })
 
-TabBoost:CreateSection("Manual")
-
 TabBoost:CreateButton({
-    Name     = "Boost Once",
+    Name     = "Boost Once  (manual test)",
     Callback = function()
         local f = fireBoost()
-        Rayfield:Notify({Title="Boost", Content=f and "Fired: "..lastMethod or "No remote found — scan first", Duration=4})
-    end,
-})
-
-TabBoost:CreateButton({
-    Name     = "Show Stats",
-    Callback = function()
-        Rayfield:Notify({
-            Title   = "Boost Stats",
-            Content = "Total: "..boostCount.." | In race: "..tostring(inRace).."\nMethod: "..lastMethod,
-            Duration = 6,
-        })
+        Rayfield:Notify({Title="Boost", Content=f and "Fired: "..lastMethod or "No remote — scan in Admin tab first", Duration=4})
     end,
 })
 
@@ -618,6 +728,55 @@ TabMisc:CreateButton({
 -- ─── ADMIN ────────────────────────────────────────
 local TabAdmin = Window:CreateTab("Admin Tools", "terminal")
 
+TabAdmin:CreateSection("RPM Gauge Finder")
+
+TabAdmin:CreateButton({
+    Name = "Find RPM Needle  (run DURING a race)",
+    Callback = function()
+        pcall(findRpmObjects)
+        local msg = ""
+        if rpmNeedle then
+            msg = msg.."NEEDLE: "..rpmNeedle:GetFullName().."\nRotation now: "..string.format("%.1f", rpmNeedle.Rotation).."°\n"
+        else
+            msg = msg.."Needle: not found\n"
+        end
+        if rpmValue then
+            msg = msg.."VALUE: "..rpmValue:GetFullName().."\nValue now: "..tostring(rpmValue.Value).."\n"
+        else
+            msg = msg.."RPM value: not found\n"
+        end
+        msg = msg.."\n→ Click in-game, watch rotation change in F9 console.\nSet Zone MIN/MAX in Race Boost tab to match PERFEKT zone."
+        print("[RollBreaker RPM]\n"..msg)
+        Rayfield:Notify({Title="RPM Scan", Content=msg, Duration=10})
+    end,
+})
+
+TabAdmin:CreateButton({
+    Name = "Print Needle Rotation LIVE  (10 s, F9)",
+    Callback = function()
+        if not rpmNeedle and not rpmValue then
+            Rayfield:Notify({Title="RPM Live", Content="No needle found — run Find RPM Needle first", Duration=4})
+            return
+        end
+        task.spawn(function()
+            print("[RollBreaker] === RPM LIVE (10 s) ===")
+            local t = 0
+            local conn = RunService.Heartbeat:Connect(function(dt)
+                t = t + dt
+                if rpmNeedle then
+                    print(string.format("  rot=%.1f°  inZone=%s", rpmNeedle.Rotation, tostring(inPerfectZone())))
+                elseif rpmValue then
+                    print(string.format("  val=%.2f  inZone=%s", rpmValue.Value, tostring(inPerfectZone())))
+                end
+            end)
+            task.wait(10)
+            conn:Disconnect()
+            print("[RollBreaker] === RPM LIVE END ===")
+        end)
+        Rayfield:Notify({Title="RPM Live", Content="Printing 10 s of needle readings to F9…", Duration=5})
+    end,
+})
+
 TabAdmin:CreateSection("Remote Scanner")
 
 TabAdmin:CreateButton({
@@ -707,11 +866,18 @@ TabAdmin:CreateButton({
 local nFound = (function() local n=0; for _ in pairs(R) do n=n+1 end; return n end)()
 
 Rayfield:Notify({
-    Title   = "RollBreaker v3 loaded",
-    Content = string.format("PlaceID %d | %d remotes detected\nTip: If Boost doesn't work, go Admin > Print ALL Remotes in F9", game.PlaceId, nFound),
+    Title   = "RollBreaker v4 loaded",
+    Content = string.format(
+        "PlaceID %d | %d remotes\nNeedle: %s | RPM val: %s\n→ Race Boost tab to enable precision boost",
+        game.PlaceId, nFound,
+        rpmNeedle and rpmNeedle.Name or "not found",
+        rpmValue  and rpmValue.Name  or "not found"
+    ),
     Duration = 8,
 })
 
-print("[RollBreaker v3]  PlaceID:", game.PlaceId)
+print("[RollBreaker v4]  PlaceID:", game.PlaceId)
 for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
 if boostGuiBtn then print("  BoostGUI -> "..boostGuiBtn:GetFullName()) end
+if rpmNeedle   then print("  RPM needle -> "..rpmNeedle:GetFullName().." rot="..rpmNeedle.Rotation) end
+if rpmValue    then print("  RPM value  -> "..rpmValue:GetFullName().."  val="..rpmValue.Value)     end
