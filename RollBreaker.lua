@@ -1,12 +1,10 @@
--- RollBreaker v5.0  —  Roll for Cars
--- Self-contained GUI (no Rayfield), precision boost, DragRoom/Roll remotes
--- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/shootingstar/main/RollBreaker.lua"))()
+-- RollBreaker v5.1  --  Roll for Cars
+-- Self-contained GUI (no Rayfield), precision boost, Velocity/Zynova compatible
+-- loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/shootingstar/main/RollBreaker.lua"))()
 
 local Players          = game:GetService("Players")
 local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TeleportService  = game:GetService("TeleportService")
-local HttpService      = game:GetService("HttpService")
 local TweenService     = game:GetService("TweenService")
 
 local lp   = Players.LocalPlayer
@@ -14,18 +12,13 @@ local char = lp.Character or lp.CharacterAdded:Wait()
 local root = char:WaitForChild("HumanoidRootPart", 10)
 local hum  = char:WaitForChild("Humanoid", 10)
 
-local httpRequest = (typeof(request)=="function" and request)
-    or (typeof(http_request)=="function" and http_request)
-    or (syn and syn.request) or nil
-
--- ═══════════════════════════════════════════════════
---  SELF-CONTAINED GUI
--- ═══════════════════════════════════════════════════
+-- ===================================================
+--  SELF-CONTAINED GUI  (pure Roblox API, no library)
+-- ===================================================
 local C = {
     bg      = Color3.fromRGB(18,  18,  28),
     panel   = Color3.fromRGB(26,  26,  40),
     accent  = Color3.fromRGB(124, 58, 237),
-    accentH = Color3.fromRGB(99,  40, 200),
     btnBg   = Color3.fromRGB(38,  38,  56),
     btnHov  = Color3.fromRGB(50,  50,  72),
     text    = Color3.fromRGB(230, 230, 240),
@@ -46,7 +39,6 @@ pcall(function()
 end)
 if not sg.Parent then sg.Parent = lp.PlayerGui end
 
--- helpers
 local function new(cls, props, parent)
     local i = Instance.new(cls)
     for k, v in pairs(props or {}) do i[k] = v end
@@ -54,13 +46,11 @@ local function new(cls, props, parent)
     return i
 end
 local function corner(r, p) new("UICorner",{CornerRadius=UDim.new(0,r)},p) end
-local function pad(a,b,c,d, p) new("UIPadding",{PaddingTop=UDim.new(0,a),PaddingBottom=UDim.new(0,b),PaddingLeft=UDim.new(0,c),PaddingRight=UDim.new(0,d)},p) end
 
--- toast notification
+-- toast
 local toastFrame = new("Frame",{
     Size=UDim2.new(0,280,0,56), Position=UDim2.new(1,-296,1,-72),
     BackgroundColor3=C.panel, BackgroundTransparency=1,
-    AnchorPoint=Vector2.new(0,0),
 }, sg)
 corner(8, toastFrame)
 local toastTitle = new("TextLabel",{
@@ -99,28 +89,26 @@ local dragging, dStart, dPos
 local titleBar = new("Frame",{
     Size=UDim2.new(1,0,0,36), BackgroundColor3=C.panel, ZIndex=2,
 }, win)
-new("UICorner",{CornerRadius=UDim.new(0,10)},titleBar)
--- fix bottom corners of titlebar
+corner(10, titleBar)
 new("Frame",{Size=UDim2.new(1,0,0,10),Position=UDim2.new(0,0,1,-10),
     BackgroundColor3=C.panel,BorderSizePixel=0,ZIndex=2},titleBar)
 new("TextLabel",{
     Size=UDim2.new(1,-40,1,0), Position=UDim2.new(0,12,0,0),
     BackgroundTransparency=1, Font=Enum.Font.GothamBold,
     TextColor3=C.text, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left,
-    Text="⚡  RollBreaker  v5", ZIndex=3,
+    Text="RollBreaker v5", ZIndex=3,
 }, titleBar)
 local closeBtn = new("TextButton",{
     Size=UDim2.new(0,24,0,24), Position=UDim2.new(1,-30,0.5,-12),
     BackgroundColor3=C.danger, Font=Enum.Font.GothamBold,
-    TextColor3=Color3.fromRGB(255,255,255), Text="✕", TextSize=12, ZIndex=3,
+    TextColor3=Color3.fromRGB(255,255,255), Text="X", TextSize=12, ZIndex=3,
 }, titleBar)
 corner(6, closeBtn)
 closeBtn.MouseButton1Click:Connect(function() win.Visible = false end)
 
 titleBar.InputBegan:Connect(function(inp)
     if inp.UserInputType==Enum.UserInputType.MouseButton1 then
-        dragging=true; dStart=inp.Position
-        dPos=win.Position
+        dragging=true; dStart=inp.Position; dPos=win.Position
     end
 end)
 titleBar.InputEnded:Connect(function(inp)
@@ -133,14 +121,13 @@ UserInputService.InputChanged:Connect(function(inp)
     end
 end)
 
--- tab bar
+-- tab system
 local tabBar = new("Frame",{
     Size=UDim2.new(1,0,0,32), Position=UDim2.new(0,0,0,36),
     BackgroundColor3=C.panel, ZIndex=2,
 }, win)
 new("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder},tabBar)
 
--- content area (scrollable)
 local contentHolder = new("Frame",{
     Size=UDim2.new(1,0,1,-68), Position=UDim2.new(0,0,0,68),
     BackgroundTransparency=1,
@@ -149,25 +136,26 @@ local contentHolder = new("Frame",{
 local TABS = {}
 local activeTab = nil
 
-local function makeTab(name, icon)
+local function makeTab(name)
     local scroll = new("ScrollingFrame",{
         Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
         ScrollBarThickness=3, ScrollBarImageColor3=C.accent,
         CanvasSize=UDim2.new(0,0,0,0), Visible=false,
     }, contentHolder)
-    new("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)}, scroll)
-    pad(8,8,10,10, scroll)
+    local layout = new("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)}, scroll)
+    new("UIPadding",{PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,8),PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)}, scroll)
 
     local btn = new("TextButton",{
         Size=UDim2.new(0,84,1,0), BackgroundTransparency=1,
         Font=Enum.Font.GothamSemibold, TextColor3=C.dim,
-        TextSize=11, Text=(icon and icon.." " or "")..name, ZIndex=3,
+        TextSize=11, Text=name, ZIndex=3,
     }, tabBar)
-
     local indicator = new("Frame",{
         Size=UDim2.new(0,0,0,2), Position=UDim2.new(0.5,0,1,-2),
         AnchorPoint=Vector2.new(0.5,0), BackgroundColor3=C.accent, ZIndex=4,
     }, btn)
+
+    local tab = {scroll=scroll, btn=btn, indicator=indicator, layout=layout, layoutY=0}
 
     btn.MouseButton1Click:Connect(function()
         if activeTab then
@@ -175,22 +163,18 @@ local function makeTab(name, icon)
             TweenService:Create(activeTab.indicator,TweenInfo.new(0.15),{Size=UDim2.new(0,0,0,2)}):Play()
             activeTab.btn.TextColor3 = C.dim
         end
-        activeTab = TABS[name]
+        activeTab = tab
         scroll.Visible = true
         TweenService:Create(indicator,TweenInfo.new(0.15),{Size=UDim2.new(0.7,0,0,2)}):Play()
         btn.TextColor3 = C.text
     end)
 
-    TABS[name] = {scroll=scroll, btn=btn, indicator=indicator, layoutY=0}
-    return TABS[name]
+    TABS[name] = tab
+    return tab
 end
 
--- widget helpers
 local function updateCanvas(tab)
-    local list = tab.scroll:FindFirstChildOfClass("UIListLayout")
-    if list then
-        tab.scroll.CanvasSize = UDim2.new(0,0,0,list.AbsoluteContentSize.Y+16)
-    end
+    tab.scroll.CanvasSize = UDim2.new(0,0,0,tab.layout.AbsoluteContentSize.Y+16)
 end
 
 local function addLabel(tab, text)
@@ -198,7 +182,7 @@ local function addLabel(tab, text)
         Size=UDim2.new(1,-20,0,18), BackgroundTransparency=1,
         Font=Enum.Font.GothamSemibold, TextColor3=C.accent,
         TextSize=11, TextXAlignment=Enum.TextXAlignment.Left,
-        Text=("  "..text):upper(), LayoutOrder=tab.layoutY,
+        Text="  "..string.upper(text), LayoutOrder=tab.layoutY,
     }, tab.scroll)
     tab.layoutY = tab.layoutY + 1
     updateCanvas(tab)
@@ -299,6 +283,7 @@ local function addSlider(tab, text, min, max, default, cb)
     local sliding = false
     local function setVal(x)
         local abs = track.AbsoluteSize.X
+        if abs == 0 then return end
         local rel = math.clamp((x - track.AbsolutePosition.X) / abs, 0, 1)
         val = math.floor(min + (max-min)*rel + 0.5)
         valLbl.Text = tostring(val)
@@ -321,25 +306,15 @@ local function addSlider(tab, text, min, max, default, cb)
     end)
     tab.layoutY = tab.layoutY + 1
     updateCanvas(tab)
-    return function(v) setVal(track.AbsolutePosition.X + (v-min)/(max-min)*track.AbsoluteSize.X) end
 end
 
--- activate first tab helper
-local function activateTab(name)
-    if TABS[name] then
-        TABS[name].btn.MouseButton1Click:Fire()
-    end
-end
-
--- ═══════════════════════════════════════════════════
---  REMOTE DETECTION  (keywords from console analysis)
--- ═══════════════════════════════════════════════════
+-- ===================================================
+--  REMOTE DETECTION
+-- ===================================================
 local R = {}
-
 local BOOST_KW   = {"drag","boost","click","nitro","rev","gas","rpm","race","press","accel"}
-local DRAW_KW    = {"roll","draw","zieh","spin","gacha","pack","drum"}  -- RollDrumRoll confirmed
+local DRAW_KW    = {"roll","draw","spin","gacha","pack","drum"}
 local COLLECT_KW = {"collect","pickup","claim","daily","clover","coin","reward","free"}
-local SELL_KW    = {"sell","delete","remove","discard"}
 
 local function matchKW(str, kws)
     local s = str:lower()
@@ -354,10 +329,9 @@ local function scanRemotes()
         for _, v in ipairs(parent:GetChildren()) do
             if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
                 local n = v.Name
-                if matchKW(n, BOOST_KW)   then R.Boost   = R.Boost   or v end
-                if matchKW(n, DRAW_KW)    then R.Draw     = R.Draw    or v end
-                if matchKW(n, COLLECT_KW) then R.Collect  = R.Collect or v end
-                if matchKW(n, SELL_KW)    then R.Sell     = R.Sell    or v end
+                if matchKW(n,BOOST_KW)   then R.Boost   = R.Boost   or v end
+                if matchKW(n,DRAW_KW)    then R.Draw     = R.Draw    or v end
+                if matchKW(n,COLLECT_KW) then R.Collect  = R.Collect or v end
             end
             walk(v, depth+1)
         end
@@ -376,9 +350,9 @@ local function findBoostGuiBtn()
 end
 pcall(findBoostGuiBtn)
 
--- ═══════════════════════════════════════════════════
+-- ===================================================
 --  BOOST FIRE
--- ═══════════════════════════════════════════════════
+-- ===================================================
 local boostCount = 0
 local lastMethod = "none"
 
@@ -399,7 +373,8 @@ local function fireBoost()
     if not fired then
         for _, v in ipairs(workspace:GetDescendants()) do
             if v:IsA("ProximityPrompt") and matchKW(v.ActionText..v.ObjectText, BOOST_KW) then
-                pcall(fireproximityprompt, v); lastMethod="Prompt"; fired=true; break
+                pcall(function() fireproximityprompt(v) end)
+                lastMethod = "Prompt"; fired = true; break
             end
         end
     end
@@ -407,9 +382,9 @@ local function fireBoost()
     return fired
 end
 
--- ═══════════════════════════════════════════════════
---  DRAW (RollDrumRoll)
--- ═══════════════════════════════════════════════════
+-- ===================================================
+--  DRAW
+-- ===================================================
 local drawCount = 0
 local function fireDraw()
     if R.Draw then
@@ -428,14 +403,14 @@ local function fireDraw()
     return false
 end
 
--- ═══════════════════════════════════════════════════
---  PICKUP COLLECT
--- ═══════════════════════════════════════════════════
+-- ===================================================
+--  COLLECT
+-- ===================================================
 local function collectPickups()
     local n = 0
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("ProximityPrompt") and matchKW(v.ActionText..v.ObjectText, COLLECT_KW) then
-            pcall(fireproximityprompt, v); n=n+1
+            pcall(function() fireproximityprompt(v) end); n=n+1
         end
     end
     if R.Collect then
@@ -447,14 +422,13 @@ local function collectPickups()
     return n
 end
 
--- ═══════════════════════════════════════════════════
---  RACE STATE  (DragRoom signals it in console)
--- ═══════════════════════════════════════════════════
-local inRace = false
+-- ===================================================
+--  RACE STATE
+-- ===================================================
 local function checkRaceState()
     for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
         local n = v.Name:lower()
-        if (n:find("rpm") or n:find("drag") or n:find("race") or n:find("round") or n:find("runde"))
+        if (n:find("rpm") or n:find("drag") or n:find("race") or n:find("round"))
            and (v:IsA("Frame") or v:IsA("ScreenGui")) and v.Visible then
             return true
         end
@@ -462,9 +436,9 @@ local function checkRaceState()
     return false
 end
 
--- ═══════════════════════════════════════════════════
---  RPM NEEDLE READER
--- ═══════════════════════════════════════════════════
+-- ===================================================
+--  RPM NEEDLE
+-- ===================================================
 local RPM_ROT_MIN = 35
 local RPM_ROT_MAX = 72
 local RPM_VAL_MIN = 5.5
@@ -477,8 +451,12 @@ local function findRpmObjects()
     local VK = {"rpm","rev","speed","boost","gear"}
     for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
         local n = v.Name:lower()
-        if not rpmNeedle and (v:IsA("ImageLabel") or v:IsA("Frame")) and matchKW(n,NK) then rpmNeedle=v end
-        if not rpmValue  and (v:IsA("NumberValue") or v:IsA("IntValue")) and matchKW(n,VK) then rpmValue=v end
+        if not rpmNeedle and (v:IsA("ImageLabel") or v:IsA("Frame")) and matchKW(n,NK) then
+            rpmNeedle=v
+        end
+        if not rpmValue and (v:IsA("NumberValue") or v:IsA("IntValue")) and matchKW(n,VK) then
+            rpmValue=v
+        end
     end
 end
 pcall(findRpmObjects)
@@ -489,9 +467,9 @@ local function inPerfectZone()
     return nil
 end
 
--- ═══════════════════════════════════════════════════
+-- ===================================================
 --  STATE
--- ═══════════════════════════════════════════════════
+-- ===================================================
 local S = {
     autoBoost=false, boostOnlyInRace=true,
     fallbackInterval=0.22,
@@ -503,11 +481,10 @@ local S = {
 local wasInZone=false; local zoneFired=false; local fallbackTimer=0
 local timers={draw=0,collect=0}
 
--- ═══════════════════════════════════════════════════
+-- ===================================================
 --  MAIN LOOPS
--- ═══════════════════════════════════════════════════
+-- ===================================================
 RunService.Heartbeat:Connect(function(dt)
-    -- Boost
     if S.autoBoost then
         if not S.boostOnlyInRace or checkRaceState() then
             local inZone = inPerfectZone()
@@ -526,17 +503,14 @@ RunService.Heartbeat:Connect(function(dt)
             end
         end
     end
-    -- Draw
     if S.autoDraw then
         timers.draw=timers.draw+dt
         if timers.draw>=S.drawDelay then timers.draw=0; fireDraw() end
     end
-    -- Collect
     if S.autoCollect then
         timers.collect=timers.collect+dt
         if timers.collect>=S.collectDelay then timers.collect=0; collectPickups() end
     end
-    -- Noclip
     if S.noclip and char then
         for _,p in ipairs(char:GetDescendants()) do
             if p:IsA("BasePart") then p.CanCollide=false end
@@ -544,14 +518,16 @@ RunService.Heartbeat:Connect(function(dt)
     end
 end)
 
--- ═══════════════════════════════════════════════════
+-- ===================================================
 --  MOVEMENT
--- ═══════════════════════════════════════════════════
+-- ===================================================
 local function applySpeed() if hum then hum.WalkSpeed=16*S.speedMult end end
 local function applyJump()  if hum then hum.JumpPower=S.jumpPower end end
+
 UserInputService.JumpRequest:Connect(function()
     if S.infJump and hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
 end)
+
 local flyBody,flyBG,flyConn; local FLY_SPEED=80
 local function startFly()
     if not root then return end
@@ -579,61 +555,63 @@ local function stopFly()
     if flyBG   then flyBG:Destroy(); flyBG=nil end
     if hum then hum.PlatformStand=false end
 end
+
 lp.CharacterAdded:Connect(function(c)
-    char=c; root=c:WaitForChild("HumanoidRootPart",10); hum=c:WaitForChild("Humanoid",10)
+    char=c; root=c:WaitForChild("HumanoidRootPart",10)
+    hum=c:WaitForChild("Humanoid",10)
     task.wait(0.5); applySpeed(); applyJump()
     if S.flying then task.wait(0.2); startFly() end
 end)
 
--- ═══════════════════════════════════════════════════
+-- ===================================================
 --  BUILD TABS
--- ═══════════════════════════════════════════════════
+-- ===================================================
 
--- ─── BOOST ──────────────────────────────────────────
-local tBoost = makeTab("Boost","⚡")
+-- BOOST
+local tBoost = makeTab("BOOST")
 addLabel(tBoost, "Precision Boost")
 
-addToggle(tBoost,"Auto Boost  (perfect zone only)",false,function(v)
+addToggle(tBoost,"Auto Boost (perfect zone only)",false,function(v)
     S.autoBoost=v; wasInZone=false; zoneFired=false; fallbackTimer=0
     if v then
-        local mode=(rpmNeedle or rpmValue) and "Precision (gauge found)" or "Timed fallback ("..S.fallbackInterval.."s)"
+        local mode=(rpmNeedle or rpmValue) and "Precision (gauge found)" or "Timed fallback"
         notify("Auto Boost ON", mode)
     end
 end)
 
 addToggle(tBoost,"Only fire during Race",true,function(v) S.boostOnlyInRace=v end)
 
-addLabel(tBoost, "Fallback Interval")
-addSlider(tBoost,"Interval (s) when gauge unreadable",10,100,22,function(v)
+addLabel(tBoost, "Fallback Interval (x0.01s)")
+addSlider(tBoost,"Interval when gauge unreadable",10,100,22,function(v)
     S.fallbackInterval = v/100
 end)
 
-addLabel(tBoost, "Perfect Zone (needle rotation)")
-addSlider(tBoost,"Zone Enter °",-90,90,35,function(v) RPM_ROT_MIN=v end)
-addSlider(tBoost,"Zone Exit °",-90,90,72,function(v) RPM_ROT_MAX=v end)
+addLabel(tBoost, "Perfect Zone (needle rotation deg)")
+addSlider(tBoost,"Zone Enter deg",-90,90,35,function(v) RPM_ROT_MIN=v end)
+addSlider(tBoost,"Zone Exit deg",-90,90,72,function(v) RPM_ROT_MAX=v end)
 
 addLabel(tBoost, "Debug")
 addButton(tBoost,"Check Needle Now",function()
     local iz=inPerfectZone()
-    local rot=rpmNeedle and string.format("%.1f°",rpmNeedle.Rotation) or "not found"
+    local rot=rpmNeedle and string.format("%.1f deg",rpmNeedle.Rotation) or "not found"
     local val=rpmValue and string.format("%.2f",rpmValue.Value) or "not found"
-    notify("Needle","zone="..tostring(iz).." rot="..rot.." val="..val.." fires="..boostCount,6)
+    notify("Needle","zone="..tostring(iz).." rot="..rot.." fires="..boostCount,6)
     print("[RB] zone="..tostring(iz).." rot="..rot.." val="..val)
 end)
 addButton(tBoost,"Boost Once",function()
     local f=fireBoost()
-    notify("Boost Once", f and "Fired: "..lastMethod or "No remote found — check Admin")
+    notify("Boost Once", f and "Fired: "..lastMethod or "No remote found")
 end)
 
--- ─── DRAW ───────────────────────────────────────────
-local tDraw = makeTab("Draw","🎲")
-addLabel(tDraw,"Auto Draw  (RollDrumRoll)")
+-- DRAW
+local tDraw = makeTab("DRAW")
+addLabel(tDraw,"Auto Draw (RollDrumRoll)")
 
 addToggle(tDraw,"Auto Draw Cars",false,function(v)
     S.autoDraw=v
     if v then notify("Auto Draw ON","Every "..S.drawDelay.."s") end
 end)
-addSlider(tDraw,"Draw Delay (×0.1 s)",1,30,5,function(v) S.drawDelay=v/10 end)
+addSlider(tDraw,"Draw Delay (x0.1 s)",1,30,5,function(v) S.drawDelay=v/10 end)
 addButton(tDraw,"Draw Once",function()
     local f=fireDraw()
     notify("Draw",f and "Drew! Total: "..drawCount or "No draw remote found")
@@ -650,14 +628,14 @@ addButton(tDraw,"Collect Now",function()
     notify("Collect","Triggered "..n.." pickup(s)")
 end)
 
--- ─── MOVE ───────────────────────────────────────────
-local tMove = makeTab("Move","🏃")
+-- MOVE
+local tMove = makeTab("MOVE")
 addLabel(tMove,"Speed & Jump")
 addSlider(tMove,"Speed Multiplier",1,15,1,function(v) S.speedMult=v; applySpeed() end)
 addSlider(tMove,"Jump Power",50,400,50,function(v) S.jumpPower=v; applyJump() end)
 addToggle(tMove,"Infinite Jump",false,function(v) S.infJump=v end)
 
-addLabel(tMove,"Fly  (WASD + Space / Ctrl)")
+addLabel(tMove,"Fly (WASD + Space / LCtrl)")
 addToggle(tMove,"Fly",false,function(v)
     S.flying=v
     if v then startFly() else stopFly() end
@@ -672,21 +650,8 @@ addToggle(tMove,"Noclip",false,function(v)
     end
 end)
 
-addLabel(tMove,"Protection")
-addToggle(tMove,"Anti-Kick",false,function(v)
-    if not v then return end
-    local mt=getrawmetatable(game); local old=mt.__namecall
-    setreadonly(mt,false)
-    mt.__namecall=newcclosure(function(self,...)
-        if getnamecallmethod()=="Kick" and self==lp then return end
-        return old(self,...)
-    end)
-    setreadonly(mt,true)
-    notify("Anti-Kick","Enabled")
-end)
-
--- ─── ADMIN ──────────────────────────────────────────
-local tAdmin = makeTab("Admin","🔧")
+-- ADMIN
+local tAdmin = makeTab("ADMIN")
 addLabel(tAdmin,"Remote Scanner")
 
 addButton(tAdmin,"Find RPM Needle (run in race)",function()
@@ -694,7 +659,7 @@ addButton(tAdmin,"Find RPM Needle (run in race)",function()
     local msg=""
     msg=msg.."Needle: "..(rpmNeedle and rpmNeedle:GetFullName() or "NOT FOUND").."\n"
     msg=msg.."RPM val: "..(rpmValue and rpmValue:GetFullName() or "NOT FOUND")
-    if rpmNeedle then msg=msg.."\nRot now: "..string.format("%.1f",rpmNeedle.Rotation).."°" end
+    if rpmNeedle then msg=msg.."\nRot now: "..string.format("%.1f",rpmNeedle.Rotation).."deg" end
     print("[RollBreaker RPM]\n"..msg)
     notify("RPM Scan", msg, 8)
 end)
@@ -705,7 +670,9 @@ addButton(tAdmin,"Print ALL Remotes (F9)",function()
         if d>7 then return end
         for _,v in ipairs(p:GetChildren()) do
             local np=path.."/"..v.Name
-            if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then list[#list+1]=v.ClassName.." | "..np end
+            if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
+                list[#list+1]=v.ClassName.." | "..np
+            end
             w(v,np,d+1)
         end
     end
@@ -720,13 +687,12 @@ addButton(tAdmin,"Print GUI Buttons (F9)",function()
     local list={}
     for _,v in ipairs(lp.PlayerGui:GetDescendants()) do
         if v:IsA("TextButton") or v:IsA("ImageButton") then
-            list[#list+1]=v.ClassName.." "..v.Name.." @ "..v:GetFullName()
+            list[#list+1]=v.ClassName.." "..v.Name
         end
     end
     print("\n=== GUI BUTTONS ("..#list..") ===")
     for _,l in ipairs(list) do print(l) end
-    print("============================\n")
-    notify("GUI Buttons",#list.." buttons → F9")
+    notify("GUI Buttons",#list.." buttons -> F9")
 end)
 
 addButton(tAdmin,"Re-scan Remotes",function()
@@ -736,41 +702,35 @@ addButton(tAdmin,"Re-scan Remotes",function()
     notify("Re-scanned",n.." remotes: "..table.concat(names,", "))
 end)
 
-addButton(tAdmin,"Show Detected Remotes",function()
-    local msg=""
-    for k,v in pairs(R) do msg=msg..k..": "..v.Name.."\n" end
-    if msg=="" then msg="None — use Print ALL Remotes" end
-    print("[RollBreaker] Detected:\n"..msg)
-    notify("Detected",msg,8)
-end)
-
 addButton(tAdmin,"Print RPM Live 10s (F9)",function()
     if not rpmNeedle and not rpmValue then
         notify("RPM Live","Run Find RPM Needle first"); return
     end
     task.spawn(function()
-        print("[RollBreaker] === RPM LIVE (10s) ===")
+        print("[RollBreaker] === RPM LIVE 10s ===")
         local t=0
         local c=RunService.Heartbeat:Connect(function(dt)
             t=t+dt
-            if rpmNeedle then print(string.format("rot=%.1f inZone=%s",rpmNeedle.Rotation,tostring(inPerfectZone())))
-            elseif rpmValue then print(string.format("val=%.2f inZone=%s",rpmValue.Value,tostring(inPerfectZone()))) end
+            if rpmNeedle then
+                print(string.format("rot=%.1f inZone=%s",rpmNeedle.Rotation,tostring(inPerfectZone())))
+            elseif rpmValue then
+                print(string.format("val=%.2f inZone=%s",rpmValue.Value,tostring(inPerfectZone())))
+            end
+            if t>=10 then c:Disconnect() end
         end)
-        task.wait(10); c:Disconnect()
-        print("[RollBreaker] === RPM LIVE END ===")
     end)
-    notify("RPM Live","Printing 10s to F9…")
+    notify("RPM Live","Printing 10s to F9...")
 end)
 
--- ─── ACTIVATE FIRST TAB ─────────────────────────────
-activateTab("Boost")
+-- activate first tab
+TABS["BOOST"].btn.MouseButton1Click:Fire()
 
--- ─── STARTUP ────────────────────────────────────────
+-- startup notification
 local nFound=0; for _ in pairs(R) do nFound=nFound+1 end
-notify("RollBreaker v5 loaded",
-    string.format("PlaceID %d | %d remotes\nNeedle: %s",
+notify("RollBreaker v5.1 loaded",
+    string.format("PlaceID %d | %d remotes | Needle: %s",
         game.PlaceId, nFound,
-        (rpmNeedle or rpmValue) and "FOUND ✓" or "not found (calibrate in Admin)"),
+        (rpmNeedle or rpmValue) and "FOUND" or "not found"),
     7)
-print("[RollBreaker v5] PlaceID:", game.PlaceId)
+print("[RollBreaker v5.1] PlaceID:", game.PlaceId)
 for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
