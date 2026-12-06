@@ -750,43 +750,38 @@ addButton(tAdmin,"Print RPM Live 10s (F9)",function()
     notify("RPM Live","Printing 10s to F9...")
 end)
 
-addButton(tAdmin,"Auto-Calibrate Zone (30s)",function()
-    local samples = {}
-    local done = false
-    local startT = tick()
-    RunService.Heartbeat:Connect(function()
-        if done then return end
-        if tick()-startT >= 30 then
-            done = true
-            if #samples > 0 then
-                local minR, maxR = math.huge, -math.huge
-                for _, r in ipairs(samples) do
-                    if r < minR then minR=r end
-                    if r > maxR then maxR=r end
+addButton(tAdmin,"Scan Gauge Structure (F9)",function()
+    -- Find the Disc element (gauge parent) and print its full tree
+    local disc = nil
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        if v.Name == "Disc" then disc = v; break end
+    end
+    if not disc then
+        notify("Scan Gauge","Disc not found - open F9"); return
+    end
+    print("\n=== GAUGE STRUCTURE: "..disc:GetFullName().." ===")
+    local function tree(obj, indent)
+        indent = indent or ""
+        for _, v in ipairs(obj:GetChildren()) do
+            local line = indent..v.ClassName.." '"..v.Name.."'"
+            if v:IsA("GuiObject") then
+                line = line.." rot="..string.format("%.1f",v.Rotation)
+                if v:IsA("Frame") then
+                    local c = v.BackgroundColor3
+                    line = line..string.format(" rgb(%d,%d,%d)",c.R*255,c.G*255,c.B*255)
+                    line = line.." vis="..tostring(v.Visible)
                 end
-                RPM_ROT_MIN = minR - 3
-                RPM_ROT_MAX = maxR + 3
-                notify("Zone calibrated!",
-                    string.format("Enter:%.0f  Exit:%.0f  (%d hits)", RPM_ROT_MIN, RPM_ROT_MAX, #samples), 8)
-                print(string.format("[RB] Zone %.1f to %.1f from %d PERFEKT hits", RPM_ROT_MIN, RPM_ROT_MAX, #samples))
-            else
-                notify("No PERFEKT detected", "Race manually during the 30s window")
-            end
-            return
-        end
-        if not rpmNeedle then return end
-        for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
-            if v:IsA("TextLabel") and v.Visible then
-                local txt = v.Text:lower()
-                if txt:find("perfekt") or txt:find("perfect") then
-                    table.insert(samples, rpmNeedle.Rotation)
-                    print("[RB] PERFEKT at rot="..string.format("%.1f",rpmNeedle.Rotation))
-                    break
+                if v:IsA("ImageLabel") then
+                    line = line.." img="..v.Image.." vis="..tostring(v.Visible)
                 end
             end
+            print(line)
+            tree(v, indent.."  ")
         end
-    end)
-    notify("Calibrating (30s)","Do a race and press manually once. Script will set zone.", 6)
+    end
+    tree(disc)
+    print("=== END ===\n")
+    notify("Gauge scan done","Check F9 for structure")
 end)
 
 -- activate first tab
