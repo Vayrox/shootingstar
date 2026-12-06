@@ -473,12 +473,15 @@ end
 --  RACE STATE
 -- ===================================================
 local function checkRaceState()
-    -- DragRaceHud ScreenGui only exists during drag races
-    if lp.PlayerGui:FindFirstChild("DragRaceHud") then return true end
+    -- DragRaceHud exists in lobby but only Enabled during active races
+    local hud = lp.PlayerGui:FindFirstChild("DragRaceHud")
+    if hud and hud:IsA("ScreenGui") then
+        return hud.Enabled == true
+    end
     -- Fallback: any race-named ScreenGui
     for _, v in ipairs(lp.PlayerGui:GetChildren()) do
         local n = v.Name:lower()
-        if v:IsA("ScreenGui") and (n:find("race") or n:find("drag") or n:find("rpm")) then
+        if v:IsA("ScreenGui") and (n:find("race") or n:find("drag") or n:find("rpm")) and v.Enabled then
             return true
         end
     end
@@ -486,38 +489,40 @@ local function checkRaceState()
 end
 
 -- ===================================================
---  RPM NEEDLE
+--  RPM / FLASH DETECTOR
 -- ===================================================
 local RPM_ROT_MIN = -6
 local RPM_ROT_MAX = 20
-local rpmNeedle, rpmValue = nil, nil
+local rpmNeedle, rpmValue, flashElement = nil, nil, nil
+
+local function getTach()
+    local hud = lp.PlayerGui:FindFirstChild("DragRaceHud")
+    local kit = hud and hud:FindFirstChild("Kit")
+    local inner = kit and kit:FindFirstChild("DragRaceHud")
+    local left = inner and inner:FindFirstChild("Left")
+    return left and left:FindFirstChild("Tach") or nil
+end
 
 local function findRpmObjects()
-    rpmNeedle=nil; rpmValue=nil
-    -- Hardcoded path confirmed during races
-    local gui = lp.PlayerGui
-    local hud = gui:FindFirstChild("DragRaceHud")
-    if hud then
-        local kit = hud:FindFirstChild("Kit")
-        local inner = kit and kit:FindFirstChild("DragRaceHud")
-        local left = inner and inner:FindFirstChild("Left")
-        local tach = left and left:FindFirstChild("Tach")
-        rpmNeedle = tach and tach:FindFirstChild("Needle") or nil
+    rpmNeedle=nil; rpmValue=nil; flashElement=nil
+    local tach = getTach()
+    if tach then
+        rpmNeedle   = tach:FindFirstChild("Needle")
+        flashElement = tach:FindFirstChild("Flash")
     end
-    if not rpmNeedle then
-        local NK = {"needle","arrow","indicator","pointer","zeiger"}
-        for _, v in ipairs(gui:GetDescendants()) do
-            if not rpmNeedle and v:IsA("ImageLabel") and matchKW(v.Name:lower(),NK) then
-                rpmNeedle=v
-            end
-        end
-    end
+    -- NO keyword fallback: Disc.Arrow (rot=0.0) always looks like it's in zone
 end
 pcall(findRpmObjects)
 
 local function inPerfectZone()
-    if rpmValue  then local v=rpmValue.Value  return v>=RPM_VAL_MIN and v<=RPM_VAL_MAX end
-    if rpmNeedle then local r=rpmNeedle.Rotation return r>=RPM_ROT_MIN and r<=RPM_ROT_MAX end
+    -- Flash.Visible is the definitive PERFEKT indicator (confirmed from watcher)
+    if flashElement and flashElement.Parent then
+        return flashElement.Visible
+    end
+    if rpmNeedle and rpmNeedle.Parent then
+        local r = rpmNeedle.Rotation
+        return r >= RPM_ROT_MIN and r <= RPM_ROT_MAX
+    end
     return nil
 end
 
@@ -540,15 +545,15 @@ local needleRetryTimer=0
 --  MAIN LOOPS
 -- ===================================================
 RunService.Heartbeat:Connect(function(dt)
-    -- Auto-find needle: DragRaceHud only exists during races
-    if not rpmNeedle or not rpmNeedle.Parent then
+    -- Auto-find: Tach only accessible when DragRaceHud is active
+    if not flashElement or not flashElement.Parent then
         needleRetryTimer = needleRetryTimer + dt
         if needleRetryTimer >= 1.5 then
             needleRetryTimer = 0
-            local prev = rpmNeedle
+            local prevFlash = flashElement
             pcall(findRpmObjects)
-            if rpmNeedle and rpmNeedle ~= prev then
-                notify("Needle found!","Precision mode active, zone "..RPM_ROT_MIN.."-"..RPM_ROT_MAX.."deg", 4)
+            if flashElement and flashElement ~= prevFlash then
+                notify("Race gauge found!","Flash detector active", 4)
             end
         end
     else
@@ -781,9 +786,10 @@ end)
 addButton(tAdmin,"Race State Check (F9)",function()
     local inRace = checkRaceState()
     local needle = rpmNeedle and rpmNeedle.Parent and "FOUND rot="..string.format("%.1f",rpmNeedle.Rotation) or "nil"
+    local flash = flashElement and flashElement.Parent and "FOUND vis="..tostring(flashElement.Visible) or "nil"
     local zone = inPerfectZone()
-    print(string.format("[RB] inRace=%s needle=%s zone=%s", tostring(inRace), needle, tostring(zone)))
-    notify("State", string.format("race=%s zone=%s", tostring(inRace), tostring(zone)), 5)
+    print(string.format("[RB] inRace=%s needle=%s flash=%s zone=%s", tostring(inRace), needle, flash, tostring(zone)))
+    notify("State", string.format("race=%s flash=%s zone=%s", tostring(inRace), flash, tostring(zone)), 6)
 end)
 
 addButton(tAdmin,"Print RPM Live 10s (F9)",function()
@@ -895,9 +901,9 @@ switchTab(TABS["BOOST"])
 
 -- startup notification
 local nFound=0; for _ in pairs(R) do nFound=nFound+1 end
-notify("RollBreaker v5.8 loaded",
-    string.format("%d remotes | AutoBoost ON | Zone %.0f-%.0f deg | Waiting for race",
-        nFound, RPM_ROT_MIN, RPM_ROT_MAX),
+notify("RollBreaker v5.10 loaded",
+    string.format("%d remotes | AutoBoost ON | Flash detector | Waiting for race",
+        nFound),
     8)
-print("[RollBreaker v5.8] PlaceID:", game.PlaceId)
+print("[RollBreaker v5.10] PlaceID:", game.PlaceId)
 for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
