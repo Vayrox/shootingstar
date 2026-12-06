@@ -479,23 +479,28 @@ end
 -- ===================================================
 --  RPM NEEDLE
 -- ===================================================
-local RPM_ROT_MIN = 35
-local RPM_ROT_MAX = 72
-local RPM_VAL_MIN = 5.5
-local RPM_VAL_MAX = 7.2
+local RPM_ROT_MIN = -6
+local RPM_ROT_MAX = 20
 local rpmNeedle, rpmValue = nil, nil
 
 local function findRpmObjects()
     rpmNeedle=nil; rpmValue=nil
-    local NK = {"needle","arrow","indicator","pointer","hand","zeiger","rpm","rev"}
-    local VK = {"rpm","rev","speed","boost","gear"}
-    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
-        local n = v.Name:lower()
-        if not rpmNeedle and (v:IsA("ImageLabel") or v:IsA("Frame")) and matchKW(n,NK) then
-            rpmNeedle=v
-        end
-        if not rpmValue and (v:IsA("NumberValue") or v:IsA("IntValue")) and matchKW(n,VK) then
-            rpmValue=v
+    -- Hardcoded path confirmed during races
+    local gui = lp.PlayerGui
+    local hud = gui:FindFirstChild("DragRaceHud")
+    if hud then
+        local kit = hud:FindFirstChild("Kit")
+        local inner = kit and kit:FindFirstChild("DragRaceHud")
+        local left = inner and inner:FindFirstChild("Left")
+        local tach = left and left:FindFirstChild("Tach")
+        rpmNeedle = tach and tach:FindFirstChild("Needle") or nil
+    end
+    if not rpmNeedle then
+        local NK = {"needle","arrow","indicator","pointer","zeiger"}
+        for _, v in ipairs(gui:GetDescendants()) do
+            if not rpmNeedle and v:IsA("ImageLabel") and matchKW(v.Name:lower(),NK) then
+                rpmNeedle=v
+            end
         end
     end
 end
@@ -520,11 +525,22 @@ local S = {
 }
 local wasInZone=false; local zoneFired=false; local fallbackTimer=0
 local timers={draw=0,collect=0}
+local needleRetryTimer=0
 
 -- ===================================================
 --  MAIN LOOPS
 -- ===================================================
 RunService.Heartbeat:Connect(function(dt)
+    -- Auto-find needle: DragRaceHud only exists during races
+    if not rpmNeedle or not rpmNeedle.Parent then
+        needleRetryTimer = needleRetryTimer + dt
+        if needleRetryTimer >= 1.5 then
+            needleRetryTimer = 0
+            pcall(findRpmObjects)
+        end
+    else
+        needleRetryTimer = 0
+    end
     if S.autoBoost then
         if not S.boostOnlyInRace or checkRaceState() then
             local inZone = inPerfectZone()
@@ -627,8 +643,8 @@ addSlider(tBoost,"Interval when gauge unreadable",10,100,22,function(v)
 end)
 
 addLabel(tBoost, "Perfect Zone (needle rotation deg)")
-addSlider(tBoost,"Zone Enter deg",-90,90,35,function(v) RPM_ROT_MIN=v end)
-addSlider(tBoost,"Zone Exit deg",-90,90,72,function(v) RPM_ROT_MAX=v end)
+addSlider(tBoost,"Zone Enter deg",-90,90,-6,function(v) RPM_ROT_MIN=v end)
+addSlider(tBoost,"Zone Exit deg",-90,90,20,function(v) RPM_ROT_MAX=v end)
 
 addLabel(tBoost, "Debug")
 addButton(tBoost,"Check Needle Now",function()
@@ -851,10 +867,9 @@ switchTab(TABS["BOOST"])
 
 -- startup notification
 local nFound=0; for _ in pairs(R) do nFound=nFound+1 end
-notify("RollBreaker v5.1 loaded",
-    string.format("PlaceID %d | %d remotes | Needle: %s",
-        game.PlaceId, nFound,
-        (rpmNeedle or rpmValue) and "FOUND" or "not found"),
+notify("RollBreaker v5.7 loaded",
+    string.format("PlaceID %d | %d remotes | Zone: %.0f to %.0f deg",
+        game.PlaceId, nFound, RPM_ROT_MIN, RPM_ROT_MAX),
     7)
-print("[RollBreaker v5.1] PlaceID:", game.PlaceId)
+print("[RollBreaker v5.7] PlaceID:", game.PlaceId)
 for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
