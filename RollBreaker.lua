@@ -1,813 +1,717 @@
--- RollBreaker v1.0
--- Roll for Cars exploit script
+-- RollBreaker v3.0  —  Roll for Cars
+-- Drag-race PvP: auto-boost, auto-collect, auto-draw
 -- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/Vayrox/RollBreaker/main/RollBreaker.lua"))()
 
-local Players        = game:GetService("Players")
-local RunService     = game:GetService("RunService")
+--[[
+  GAME MECHANICS (observed from gameplay):
+  - Race is best-of-3 drag rounds (~14.5 s each)
+  - Bottom-left: RPM gauge 1–8k, star sweet-spot ≈ 6–7k
+  - Bottom-center: 8-segment boost bar fills on PERFEKT clicks
+  - Clicking in the sweet-spot zone fires "PERFEKT!" and fills the most segments
+  - Wins are decided by 0.01–0.02 s margins
+  - Main lobby: floor pickups (clovers, money, gears) + "Ziehen" draw button
+]]
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService   = game:GetService("TweenService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService    = game:GetService("HttpService")
-local TeleportService = game:GetService("TeleportService")
+local TeleportService  = game:GetService("TeleportService")
+local HttpService      = game:GetService("HttpService")
 
 local lp   = Players.LocalPlayer
 local char = lp.Character or lp.CharacterAdded:Wait()
-local root = char:WaitForChild("HumanoidRootPart")
-local hum  = char:WaitForChild("Humanoid")
+local root = char:WaitForChild("HumanoidRootPart", 10)
+local hum  = char:WaitForChild("Humanoid", 10)
 
--- HTTP normaliser
-local httpRequest = (typeof(request)=="function" and request)
+local httpRequest = (typeof(request)  =="function" and request)
     or (typeof(http_request)=="function" and http_request)
-    or (syn and syn.request)
-    or nil
+    or (syn and syn.request) or nil
 
--- ═══════════════════════════════════════
---  Rayfield UI
--- ═══════════════════════════════════════
+-- ═══════════════════════════════════════════════════
+--  Rayfield
+-- ═══════════════════════════════════════════════════
 local ok, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
-if not ok then
-    warn("[RollBreaker] Rayfield failed to load:", Rayfield)
-    return
-end
+if not ok then warn("[RollBreaker] Rayfield failed:", Rayfield) return end
 
 local Window = Rayfield:CreateWindow({
-    Name              = "RollBreaker",
+    Name              = "RollBreaker  v3",
     LoadingTitle      = "RollBreaker",
-    LoadingSubtitle   = "Roll for Cars",
+    LoadingSubtitle   = "Roll for Cars — Drag PvP",
     ConfigurationSaving = { Enabled = false },
-    Discord = { Enabled = false },
-    KeySystem = false,
+    Discord           = { Enabled = false },
+    KeySystem         = false,
 })
 
--- ═══════════════════════════════════════
+-- ═══════════════════════════════════════════════════
 --  Remote detection
--- ═══════════════════════════════════════
-local Remotes = {}
+-- ═══════════════════════════════════════════════════
+local R = {}   -- R.Boost, R.Draw, R.Collect, R.Sell …
+
+local BOOST_KW   = {"boost","click","rev","gas","nitro","rpm","race","accel","gear","shift"}
+local DRAW_KW    = {"draw","zieh","roll","pull","spin","gacha","pack","card"}
+local COLLECT_KW = {"collect","pickup","claim","daily","free","reward","coin","cash","money","clover"}
+local SELL_KW    = {"sell","delete","remove","discard"}
+
+local function matchKW(str, kws)
+    local s = str:lower()
+    for _, k in ipairs(kws) do if s:find(k,1,true) then return true end end
+    return false
+end
 
 local function scanRemotes()
-    local function search(parent, depth)
-        if depth > 6 then return end
+    R = {}
+    local function walk(parent, depth)
+        if depth > 8 then return end
         for _, v in ipairs(parent:GetChildren()) do
             if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
-                local name = v.Name:lower()
-                -- Roll / spin
-                if name:find("roll") or name:find("spin") or name:find("gacha") or name:find("draw") then
-                    Remotes.Roll = Remotes.Roll or v
-                end
-                -- Sell / delete car
-                if name:find("sell") or name:find("delete") or name:find("remove") then
-                    Remotes.Sell = Remotes.Sell or v
-                end
-                -- Collect / claim free roll
-                if name:find("collect") or name:find("claim") or name:find("free") or name:find("daily") then
-                    Remotes.Collect = Remotes.Collect or v
-                end
-                -- Buy / shop
-                if name:find("buy") or name:find("purchase") or name:find("shop") then
-                    Remotes.Buy = Remotes.Buy or v
-                end
+                local n = v.Name
+                if matchKW(n, BOOST_KW)   then R.Boost   = R.Boost   or v end
+                if matchKW(n, DRAW_KW)    then R.Draw     = R.Draw    or v end
+                if matchKW(n, COLLECT_KW) then R.Collect  = R.Collect or v end
+                if matchKW(n, SELL_KW)    then R.Sell     = R.Sell    or v end
             end
-            search(v, depth + 1)
+            walk(v, depth + 1)
         end
     end
-    search(game, 0)
+    walk(game, 0)
 end
+pcall(scanRemotes)
 
-scanRemotes()
-
--- ═══════════════════════════════════════
---  Rarity helpers
--- ═══════════════════════════════════════
-local RARITY_ORDER = {
-    common   = 1,
-    uncommon = 2,
-    rare     = 3,
-    epic     = 4,
-    legendary= 5,
-    mythic   = 6,
-    divine   = 7,
-    secret   = 8,
-}
-
-local function getRarityRank(str)
-    if not str then return 0 end
-    local s = str:lower()
-    for name, rank in pairs(RARITY_ORDER) do
-        if s:find(name) then return rank end
-    end
-    return 0
-end
-
--- ═══════════════════════════════════════
---  Car / garage detection
--- ═══════════════════════════════════════
-local function getOwnedCars()
-    local cars = {}
-    -- Try common locations for owned car data
-    local folders = {
-        lp:FindFirstChild("Cars"),
-        lp:FindFirstChild("Garage"),
-        lp:FindFirstChild("Inventory"),
-        lp:FindFirstChild("PlayerData"),
-    }
-    for _, folder in ipairs(folders) do
-        if folder then
-            for _, item in ipairs(folder:GetDescendants()) do
-                if item:IsA("StringValue") or item:IsA("NumberValue") or item:IsA("IntValue") then
-                    table.insert(cars, {name = item.Name, value = item.Value, instance = item})
-                end
+-- GUI button cache (race HUD boost button)
+local boostGuiBtn = nil
+local function findBoostGuiBtn()
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        if (v:IsA("TextButton") or v:IsA("ImageButton")) then
+            if matchKW(v.Name, BOOST_KW) or
+               (v:IsA("TextButton") and matchKW(v.Text, BOOST_KW)) then
+                boostGuiBtn = v
+                return v
             end
         end
     end
-    return cars
+    return nil
 end
+pcall(findBoostGuiBtn)
 
--- ═══════════════════════════════════════
---  State
--- ═══════════════════════════════════════
-local State = {
-    autoRoll       = false,
-    autoSellBelow  = 0,          -- sell cars below this rarity rank
-    rollDelay      = 0.3,
-    flying         = false,
-    noclip         = false,
-    infJump        = false,
-    speedMult      = 1,
-    jumpPower      = 50,
-    rollCount      = 0,
-    lastRemote     = "none",
-}
+-- ═══════════════════════════════════════════════════
+--  BOOST FIRE
+-- ═══════════════════════════════════════════════════
+local boostCount = 0
+local lastMethod = "none"
 
--- ═══════════════════════════════════════
---  ROLL FUNCTION
--- ═══════════════════════════════════════
-local function doRoll()
-    if Remotes.Roll then
-        local ok2, err = pcall(function()
-            if Remotes.Roll:IsA("RemoteEvent") then
-                Remotes.Roll:FireServer()
-            else
-                Remotes.Roll:InvokeServer()
-            end
+local function fireBoost()
+    local fired = false
+
+    -- 1) RemoteEvent
+    if R.Boost then
+        pcall(function()
+            if R.Boost:IsA("RemoteEvent") then R.Boost:FireServer()
+            else R.Boost:InvokeServer() end
         end)
-        if ok2 then
-            State.rollCount = State.rollCount + 1
-            State.lastRemote = Remotes.Roll.Name
+        lastMethod = "Remote:"..R.Boost.Name
+        fired = true
+    end
+
+    -- 2) GUI button (race HUD)
+    if not boostGuiBtn then pcall(findBoostGuiBtn) end
+    if boostGuiBtn and boostGuiBtn.Parent then
+        pcall(function() boostGuiBtn.MouseButton1Click:Fire() end)
+        lastMethod = "GUI:"..boostGuiBtn.Name
+        fired = true
+    end
+
+    -- 3) ProximityPrompts matching boost keywords
+    if not fired then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("ProximityPrompt") and matchKW(v.ActionText..v.ObjectText, BOOST_KW) then
+                pcall(fireproximityprompt, v)
+                lastMethod = "Prompt:"..v.ObjectText
+                fired = true
+                break
+            end
+        end
+    end
+
+    -- 4) ClickDetectors matching boost keywords
+    if not fired then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v:IsA("ClickDetector") and v.Parent and matchKW(v.Parent.Name, BOOST_KW) then
+                pcall(fireclickdetector, v)
+                lastMethod = "Click:"..v.Parent.Name
+                fired = true
+                break
+            end
+        end
+    end
+
+    if fired then boostCount = boostCount + 1 end
+    return fired
+end
+
+-- ═══════════════════════════════════════════════════
+--  DRAW (Ziehen / gacha roll)
+-- ═══════════════════════════════════════════════════
+local drawCount = 0
+
+local function fireDraw()
+    if R.Draw then
+        pcall(function()
+            if R.Draw:IsA("RemoteEvent") then R.Draw:FireServer()
+            else R.Draw:InvokeServer() end
+        end)
+        drawCount = drawCount + 1
+        return true
+    end
+    -- Try GUI button "Ziehen" / "Roll"
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        if (v:IsA("TextButton") or v:IsA("ImageButton")) and matchKW(v.Name, DRAW_KW) then
+            pcall(function() v.MouseButton1Click:Fire() end)
+            drawCount = drawCount + 1
             return true
-        else
-            -- Try click-detector method as fallback
-            local function tryClick(parent, depth)
-                if depth > 5 then return false end
-                for _, v in ipairs(parent:GetChildren()) do
-                    if v:IsA("ClickDetector") then
-                        pcall(fireclickdetector, v)
-                        return true
-                    end
-                    if v:IsA("ProximityPrompt") and
-                       (v.ActionText:lower():find("roll") or v.ObjectText:lower():find("roll")
-                        or v.ActionText:lower():find("spin") or v.ObjectText:lower():find("spin")) then
-                        pcall(fireproximityprompt, v)
-                        return true
-                    end
-                    if tryClick(v, depth + 1) then return true end
-                end
-                return false
+        end
+    end
+    return false
+end
+
+-- ═══════════════════════════════════════════════════
+--  PICKUP COLLECT (floor clovers / money / gears)
+-- ═══════════════════════════════════════════════════
+local function collectPickups()
+    if not root then return 0 end
+    local count = 0
+
+    -- Method 1: proximity prompts on floor items
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("ProximityPrompt") and matchKW(v.ActionText..v.ObjectText, COLLECT_KW) then
+            pcall(fireproximityprompt, v)
+            count = count + 1
+        end
+        if v:IsA("ClickDetector") and v.Parent then
+            local n = v.Parent.Name:lower()
+            if n:find("clover") or n:find("money") or n:find("cash") or n:find("pickup")
+               or n:find("coin") or n:find("gear") or n:find("collect") then
+                pcall(fireclickdetector, v)
+                count = count + 1
             end
-            return tryClick(workspace, 0)
         end
-    else
-        -- Fallback: scan workspace for roll buttons / proximity prompts
-        local function findRollPrompt(parent, depth)
-            if depth > 5 then return false end
-            for _, v in ipairs(parent:GetChildren()) do
-                if v:IsA("ProximityPrompt") then
-                    local t = (v.ActionText .. v.ObjectText):lower()
-                    if t:find("roll") or t:find("spin") or t:find("gacha") then
-                        pcall(fireproximityprompt, v)
-                        State.rollCount = State.rollCount + 1
-                        return true
-                    end
-                end
-                if v:IsA("ClickDetector") then
-                    local name = v.Parent and v.Parent.Name:lower() or ""
-                    if name:find("roll") or name:find("spin") or name:find("button") then
-                        pcall(fireclickdetector, v)
-                        State.rollCount = State.rollCount + 1
-                        return true
-                    end
-                end
-                if findRollPrompt(v, depth + 1) then return true end
+    end
+
+    -- Method 2: collect remote
+    if R.Collect then
+        pcall(function()
+            if R.Collect:IsA("RemoteEvent") then R.Collect:FireServer()
+            else R.Collect:InvokeServer() end
+        end)
+        count = count + 1
+    end
+
+    return count
+end
+
+-- ═══════════════════════════════════════════════════
+--  RACE STATE DETECTION
+-- ═══════════════════════════════════════════════════
+-- The game shows the RPM gauge / boost bar only during a race.
+-- We detect "in race" by looking for the RPM gauge Frame in PlayerGui.
+local inRace = false
+
+local function checkRaceState()
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        local n = v.Name:lower()
+        if n:find("rpm") or n:find("boost") or n:find("race") or n:find("round") or n:find("runde") then
+            if v:IsA("Frame") or v:IsA("ScreenGui") then
+                if v.Visible then return true end
             end
-            return false
-        end
-        return findRollPrompt(workspace, 0)
-    end
-end
-
--- ═══════════════════════════════════════
---  AUTO ROLL LOOP
--- ═══════════════════════════════════════
-local autoRollConn
-local function startAutoRoll()
-    if autoRollConn then autoRollConn:Disconnect() end
-    local t = 0
-    autoRollConn = RunService.Heartbeat:Connect(function(dt)
-        if not State.autoRoll then return end
-        t = t + dt
-        if t >= State.rollDelay then
-            t = 0
-            doRoll()
-        end
-    end)
-end
-startAutoRoll()
-
--- ═══════════════════════════════════════
---  AUTO SELL
--- ═══════════════════════════════════════
-local function autoSellLoop()
-    if not State.autoSellBelow or State.autoSellBelow == 0 then return end
-    if not Remotes.Sell then return end
-    local cars = getOwnedCars()
-    for _, car in ipairs(cars) do
-        local rank = getRarityRank(tostring(car.name))
-        if rank > 0 and rank < State.autoSellBelow then
-            pcall(function()
-                if Remotes.Sell:IsA("RemoteEvent") then
-                    Remotes.Sell:FireServer(car.name)
-                else
-                    Remotes.Sell:InvokeServer(car.name)
-                end
-            end)
-            task.wait(0.1)
         end
     end
+    return false
 end
 
--- ═══════════════════════════════════════
---  MOVEMENT HACKS
--- ═══════════════════════════════════════
-local function applySpeed()
-    if char and hum then
-        hum.WalkSpeed = 16 * State.speedMult
+-- ═══════════════════════════════════════════════════
+--  STATE
+-- ═══════════════════════════════════════════════════
+local S = {
+    autoBoost       = false,
+    boostRate       = 20,      -- fires per second during race
+    boostDelay      = 0.05,
+    boostOnlyInRace = true,    -- only fire when race HUD is visible
+    autoDraw        = false,
+    drawDelay       = 0.5,
+    autoCollect     = false,
+    collectDelay    = 2,
+    flying          = false,
+    noclip          = false,
+    infJump         = false,
+    speedMult       = 1,
+    jumpPower       = 50,
+}
+
+-- ═══════════════════════════════════════════════════
+--  MAIN LOOPS
+-- ═══════════════════════════════════════════════════
+local timers = { boost=0, draw=0, collect=0 }
+
+RunService.Heartbeat:Connect(function(dt)
+    -- Boost loop
+    if S.autoBoost then
+        timers.boost = timers.boost + dt
+        if timers.boost >= S.boostDelay then
+            timers.boost = 0
+            if S.boostOnlyInRace then
+                inRace = checkRaceState()
+                if inRace then fireBoost() end
+            else
+                fireBoost()
+            end
+        end
     end
-end
 
-local function applyJump()
-    if char and hum then
-        hum.JumpPower = State.jumpPower
+    -- Auto draw
+    if S.autoDraw then
+        timers.draw = timers.draw + dt
+        if timers.draw >= S.drawDelay then
+            timers.draw = 0
+            fireDraw()
+        end
     end
-end
 
--- Infinite Jump
-local infJumpConn
-UserInputService.JumpRequest:Connect(function()
-    if State.infJump and char and hum then
-        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    -- Auto collect
+    if S.autoCollect then
+        timers.collect = timers.collect + dt
+        if timers.collect >= S.collectDelay then
+            timers.collect = 0
+            collectPickups()
+        end
+    end
+
+    -- Noclip
+    if S.noclip and char then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
     end
 end)
 
--- ═══════════════════════════════════════
---  FLY
--- ═══════════════════════════════════════
-local flyBody, flyConn
-local FLY_SPEED = 60
+-- ═══════════════════════════════════════════════════
+--  MOVEMENT
+-- ═══════════════════════════════════════════════════
+local function applySpeed() if hum then hum.WalkSpeed = 16 * S.speedMult end end
+local function applyJump()  if hum then hum.JumpPower  = S.jumpPower  end end
+
+UserInputService.JumpRequest:Connect(function()
+    if S.infJump and hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+local flyBody, flyBG, flyConn
+local FLY_SPEED = 80
 
 local function startFly()
-    if not char or not root then return end
+    if not root then return end
     flyBody = Instance.new("BodyVelocity")
-    flyBody.Velocity = Vector3.zero
-    flyBody.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-    flyBody.Parent = root
-
-    local bg = Instance.new("BodyGyro")
-    bg.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
-    bg.P = 1e4
-    bg.Parent = root
-
+    flyBody.Velocity  = Vector3.zero
+    flyBody.MaxForce  = Vector3.new(1e9,1e9,1e9)
+    flyBody.Parent    = root
+    flyBG = Instance.new("BodyGyro")
+    flyBG.MaxTorque   = Vector3.new(1e9,1e9,1e9)
+    flyBG.P           = 1e4
+    flyBG.Parent      = root
+    if hum then hum.PlatformStand = true end
     flyConn = RunService.RenderStepped:Connect(function()
-        if not State.flying then return end
+        if not S.flying then return end
         local cam = workspace.CurrentCamera
-        local dir = Vector3.zero
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + cam.CFrame.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir = dir - cam.CFrame.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir = dir - cam.CFrame.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir = dir + cam.CFrame.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.Space)   then dir = dir + Vector3.yAxis end
-        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir = dir - Vector3.yAxis end
-        if dir.Magnitude > 0 then dir = dir.Unit end
-        flyBody.Velocity = dir * FLY_SPEED
-        bg.CFrame = cam.CFrame
+        local d = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W)           then d = d + cam.CFrame.LookVector  end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S)           then d = d - cam.CFrame.LookVector  end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A)           then d = d - cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D)           then d = d + cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space)       then d = d + Vector3.yAxis          end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then d = d - Vector3.yAxis          end
+        if d.Magnitude > 0 then d = d.Unit end
+        flyBody.Velocity = d * FLY_SPEED
+        flyBG.CFrame     = cam.CFrame
     end)
 end
 
 local function stopFly()
-    if flyConn then flyConn:Disconnect() flyConn = nil end
-    if flyBody then
-        flyBody.Parent.BodyGyro:Destroy()
-        flyBody:Destroy()
-        flyBody = nil
-    end
-    if char and hum then hum.PlatformStand = false end
+    if flyConn then flyConn:Disconnect(); flyConn=nil end
+    if flyBody then flyBody:Destroy(); flyBody=nil end
+    if flyBG   then flyBG:Destroy();   flyBG=nil   end
+    if hum     then hum.PlatformStand = false       end
 end
 
--- ═══════════════════════════════════════
---  NOCLIP
--- ═══════════════════════════════════════
-local noclipConn
-local function startNoclip()
-    noclipConn = RunService.Stepped:Connect(function()
-        if not State.noclip then return end
-        for _, part in ipairs(char:GetDescendants()) do
-            if part:IsA("BasePart") and part.CanCollide then
-                part.CanCollide = false
-            end
-        end
-    end)
-end
-startNoclip()
-
--- ═══════════════════════════════════════
---  CHARACTER REFRESH
--- ═══════════════════════════════════════
-lp.CharacterAdded:Connect(function(newChar)
-    char = newChar
-    root = newChar:WaitForChild("HumanoidRootPart")
-    hum  = newChar:WaitForChild("Humanoid")
+lp.CharacterAdded:Connect(function(c)
+    char = c
+    root = c:WaitForChild("HumanoidRootPart", 10)
+    hum  = c:WaitForChild("Humanoid", 10)
     task.wait(0.5)
-    applySpeed()
-    applyJump()
-    if State.flying then
-        task.wait(0.2)
-        startFly()
-    end
+    applySpeed(); applyJump()
+    if S.flying then task.wait(0.2); startFly() end
 end)
 
--- ═══════════════════════════════════════
---  TABS
--- ═══════════════════════════════════════
+-- ═══════════════════════════════════════════════════
+--  UI
+-- ═══════════════════════════════════════════════════
 
--- ─── AUTO ROLL ────────────────────────
-local TabRoll = Window:CreateTab("Auto Roll", "circle-dollar-sign")
+-- ─── BOOST (main tab) ─────────────────────────────
+local TabBoost = Window:CreateTab("Race Boost", "zap")
 
-TabRoll:CreateSection("Roll Automation")
+TabBoost:CreateSection("Auto-Boost during Race")
 
-TabRoll:CreateToggle({
-    Name  = "Auto Roll",
+TabBoost:CreateToggle({
+    Name         = "Auto Boost  (spams click during race)",
     CurrentValue = false,
-    Flag  = "AutoRoll",
-    Callback = function(v)
-        State.autoRoll = v
+    Flag         = "AutoBoost",
+    Callback     = function(v)
+        S.autoBoost = v
         if v then
-            Rayfield:Notify({ Title="Auto Roll", Content="Rolling started ("..tostring(State.rollDelay).."s delay)", Duration=3 })
+            Rayfield:Notify({
+                Title   = "Auto Boost ON",
+                Content = S.boostRate.."/s | Only in race: "..tostring(S.boostOnlyInRace),
+                Duration = 4,
+            })
         end
     end,
 })
 
-TabRoll:CreateSlider({
-    Name = "Roll Delay (seconds)",
-    Range = {0.1, 3},
-    Increment = 0.05,
-    CurrentValue = 0.3,
-    Flag = "RollDelay",
-    Callback = function(v)
-        State.rollDelay = v
+TabBoost:CreateToggle({
+    Name         = "Only fire during Race  (recommended)",
+    CurrentValue = true,
+    Flag         = "OnlyInRace",
+    Callback     = function(v) S.boostOnlyInRace = v end,
+})
+
+TabBoost:CreateSlider({
+    Name         = "Boost Rate  (clicks/second)",
+    Range        = {5, 60},
+    Increment    = 1,
+    CurrentValue = 20,
+    Flag         = "BoostRate",
+    Callback     = function(v)
+        S.boostRate  = v
+        S.boostDelay = 1 / v
     end,
 })
 
-TabRoll:CreateButton({
-    Name = "Roll Once",
+TabBoost:CreateSection("Manual")
+
+TabBoost:CreateButton({
+    Name     = "Boost Once",
     Callback = function()
-        local ok2 = doRoll()
+        local f = fireBoost()
+        Rayfield:Notify({Title="Boost", Content=f and "Fired: "..lastMethod or "No remote found — scan first", Duration=4})
+    end,
+})
+
+TabBoost:CreateButton({
+    Name     = "Show Stats",
+    Callback = function()
         Rayfield:Notify({
-            Title = "Roll Once",
-            Content = ok2 and "Rolled! Total: "..State.rollCount or "No roll remote found — check Admin > Remotes",
-            Duration = 3,
+            Title   = "Boost Stats",
+            Content = "Total: "..boostCount.." | In race: "..tostring(inRace).."\nMethod: "..lastMethod,
+            Duration = 6,
         })
     end,
 })
 
-TabRoll:CreateSection("Stats")
+-- ─── DRAW (Ziehen / gacha) ────────────────────────
+local TabDraw = Window:CreateTab("Auto Draw", "circle-dollar-sign")
 
-TabRoll:CreateButton({
-    Name = "Show Roll Count",
-    Callback = function()
-        Rayfield:Notify({
-            Title = "Roll Count",
-            Content = "Rolls this session: "..State.rollCount.." | Last remote: "..State.lastRemote,
-            Duration = 5,
-        })
-    end,
-})
+TabDraw:CreateSection("Auto Draw Cars")
 
-TabRoll:CreateButton({
-    Name = "Re-scan Remotes",
-    Callback = function()
-        Remotes = {}
-        scanRemotes()
-        local found = {}
-        for k,_ in pairs(Remotes) do table.insert(found, k) end
-        Rayfield:Notify({
-            Title = "Remotes",
-            Content = #found > 0 and ("Found: "..table.concat(found,", ")) or "No remotes found",
-            Duration = 5,
-        })
-    end,
-})
-
--- ─── AUTO SELL ────────────────────────
-local TabSell = Window:CreateTab("Auto Sell", "trash-2")
-
-TabSell:CreateSection("Sell Settings")
-
-local rarityLabels = {"OFF", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Divine"}
-
-TabSell:CreateDropdown({
-    Name = "Sell cars BELOW rarity",
-    Options = rarityLabels,
-    CurrentOption = {"OFF"},
-    Flag = "SellBelow",
-    Callback = function(v)
-        local sel = v[1] or "OFF"
-        if sel == "OFF" then
-            State.autoSellBelow = 0
-        else
-            for i, label in ipairs(rarityLabels) do
-                if label == sel then
-                    State.autoSellBelow = i - 1
-                    break
-                end
-            end
-        end
-    end,
-})
-
-TabSell:CreateButton({
-    Name = "Sell Now",
-    Callback = function()
-        if State.autoSellBelow == 0 then
-            Rayfield:Notify({Title="Auto Sell", Content="Set a sell threshold first", Duration=3})
-            return
-        end
-        autoSellLoop()
-        Rayfield:Notify({Title="Auto Sell", Content="Sell cycle done", Duration=3})
-    end,
-})
-
-TabSell:CreateToggle({
-    Name  = "Auto Sell on Timer (every 10s)",
+TabDraw:CreateToggle({
+    Name         = "Auto Draw  (Ziehen)",
     CurrentValue = false,
-    Flag  = "AutoSellTimer",
-    Callback = function(v)
-        if v then
-            task.spawn(function()
-                while _G.AutoSellTimer do
-                    autoSellLoop()
-                    task.wait(10)
-                end
-            end)
-            _G.AutoSellTimer = true
-        else
-            _G.AutoSellTimer = false
-        end
+    Flag         = "AutoDraw",
+    Callback     = function(v)
+        S.autoDraw = v
+        if v then Rayfield:Notify({Title="Auto Draw ON", Content="Drawing every "..S.drawDelay.."s", Duration=4}) end
     end,
 })
 
--- ─── MOVEMENT ─────────────────────────
-local TabMove = Window:CreateTab("Movement", "zap")
+TabDraw:CreateSlider({
+    Name         = "Draw Delay (seconds)",
+    Range        = {0.3, 5},
+    Increment    = 0.1,
+    CurrentValue = 0.5,
+    Flag         = "DrawDelay",
+    Callback     = function(v) S.drawDelay = v end,
+})
+
+TabDraw:CreateButton({
+    Name     = "Draw Once",
+    Callback = function()
+        local f = fireDraw()
+        Rayfield:Notify({Title="Draw", Content=f and "Drew! Total: "..drawCount or "No draw remote found", Duration=4})
+    end,
+})
+
+-- ─── COLLECT (floor pickups) ──────────────────────
+local TabCollect = Window:CreateTab("Collect", "leaf")
+
+TabCollect:CreateSection("Floor Pickups  (clovers / money / gears)")
+
+TabCollect:CreateToggle({
+    Name         = "Auto Collect",
+    CurrentValue = false,
+    Flag         = "AutoCollect",
+    Callback     = function(v)
+        S.autoCollect = v
+        if v then Rayfield:Notify({Title="Auto Collect ON", Content="Picking up every "..S.collectDelay.."s", Duration=4}) end
+    end,
+})
+
+TabCollect:CreateSlider({
+    Name         = "Collect Interval (seconds)",
+    Range        = {0.5, 10},
+    Increment    = 0.5,
+    CurrentValue = 2,
+    Flag         = "CollectDelay",
+    Callback     = function(v) S.collectDelay = v end,
+})
+
+TabCollect:CreateButton({
+    Name     = "Collect Now",
+    Callback = function()
+        local n = collectPickups()
+        Rayfield:Notify({Title="Collect", Content="Triggered "..n.." pickup(s)", Duration=4})
+    end,
+})
+
+-- ─── MOVEMENT ─────────────────────────────────────
+local TabMove = Window:CreateTab("Movement", "gauge")
 
 TabMove:CreateSection("Speed & Jump")
 
 TabMove:CreateSlider({
-    Name = "Speed Multiplier",
-    Range = {1, 10},
-    Increment = 0.5,
-    CurrentValue = 1,
-    Flag = "SpeedMult",
-    Callback = function(v)
-        State.speedMult = v
-        applySpeed()
-    end,
+    Name="Speed Multiplier", Range={1,15}, Increment=0.5, CurrentValue=1, Flag="SpeedMult",
+    Callback=function(v) S.speedMult=v; applySpeed() end,
 })
-
 TabMove:CreateSlider({
-    Name = "Jump Power",
-    Range = {50, 300},
-    Increment = 10,
-    CurrentValue = 50,
-    Flag = "JumpPower",
-    Callback = function(v)
-        State.jumpPower = v
-        applyJump()
-    end,
+    Name="Jump Power", Range={50,400}, Increment=10, CurrentValue=50, Flag="JumpPower",
+    Callback=function(v) S.jumpPower=v; applyJump() end,
 })
-
 TabMove:CreateToggle({
-    Name = "Infinite Jump",
-    CurrentValue = false,
-    Flag = "InfJump",
-    Callback = function(v)
-        State.infJump = v
-    end,
+    Name="Infinite Jump", CurrentValue=false, Flag="InfJump",
+    Callback=function(v) S.infJump=v end,
 })
 
 TabMove:CreateSection("Fly & Clip")
 
 TabMove:CreateToggle({
-    Name = "Fly  (WASD + Space/Ctrl)",
-    CurrentValue = false,
-    Flag = "Fly",
-    Callback = function(v)
-        State.flying = v
-        if v then
-            if hum then hum.PlatformStand = true end
-            startFly()
-            Rayfield:Notify({Title="Fly", Content="WASD to move, Space=up, Ctrl=down", Duration=4})
-        else
-            if hum then hum.PlatformStand = false end
-            stopFly()
-        end
+    Name="Fly  (WASD + Space / Ctrl)", CurrentValue=false, Flag="Fly",
+    Callback=function(v)
+        S.flying=v
+        if v then startFly() else stopFly() end
     end,
 })
-
 TabMove:CreateSlider({
-    Name = "Fly Speed",
-    Range = {20, 300},
-    Increment = 10,
-    CurrentValue = 60,
-    Flag = "FlySpeed",
-    Callback = function(v) FLY_SPEED = v end,
+    Name="Fly Speed", Range={20,400}, Increment=10, CurrentValue=80, Flag="FlySpeed",
+    Callback=function(v) FLY_SPEED=v end,
 })
-
 TabMove:CreateToggle({
-    Name = "Noclip",
-    CurrentValue = false,
-    Flag = "Noclip",
-    Callback = function(v)
-        State.noclip = v
+    Name="Noclip", CurrentValue=false, Flag="Noclip",
+    Callback=function(v)
+        S.noclip=v
         if not v then
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") then part.CanCollide = true end
+            for _,p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanCollide=true end
             end
         end
     end,
 })
 
--- ─── TELEPORT ─────────────────────────
+-- ─── TELEPORT ─────────────────────────────────────
 local TabTp = Window:CreateTab("Teleport", "map-pin")
 
 TabTp:CreateSection("Players")
-
 TabTp:CreateDropdown({
-    Name = "Teleport to Player",
-    Options = (function()
-        local names = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= lp then table.insert(names, p.Name) end
-        end
-        return names
+    Name="Teleport to Player",
+    Options=(function()
+        local t={}
+        for _,p in ipairs(Players:GetPlayers()) do if p~=lp then t[#t+1]=p.Name end end
+        return t
     end)(),
-    CurrentOption = {},
-    Flag = "TpPlayer",
-    Callback = function(v)
-        local name = v[1]
-        local target = Players:FindFirstChild(name)
-        if target and target.Character then
-            local tp = target.Character:FindFirstChild("HumanoidRootPart")
-            if tp and root then
-                root.CFrame = tp.CFrame + Vector3.new(2,0,0)
-                Rayfield:Notify({Title="Teleport", Content="Teleported to "..name, Duration=3})
-            end
+    CurrentOption={}, Flag="TpPlayer",
+    Callback=function(v)
+        local n=v[1]; if not n then return end
+        local t=Players:FindFirstChild(n)
+        if t and t.Character and root then
+            local r=t.Character:FindFirstChild("HumanoidRootPart")
+            if r then root.CFrame=r.CFrame+Vector3.new(2,0,0) end
+            Rayfield:Notify({Title="Teleport",Content="→ "..n,Duration=3})
         end
     end,
 })
 
-TabTp:CreateButton({
-    Name = "Refresh Player List",
-    Callback = function()
-        Rayfield:Notify({Title="Teleport", Content="Re-open the dropdown to see updated list", Duration=3})
-    end,
-})
-
+local tX,tY,tZ=0,5,0
 TabTp:CreateSection("Coordinates")
-
-local tpX, tpY, tpZ = 0, 5, 0
-
-TabTp:CreateInput({
-    Name = "X",
-    PlaceholderText = "0",
-    RemoveTextAfterFocusLost = false,
-    Flag = "TpX",
-    Callback = function(v) tpX = tonumber(v) or 0 end,
-})
-
-TabTp:CreateInput({
-    Name = "Y",
-    PlaceholderText = "5",
-    RemoveTextAfterFocusLost = false,
-    Flag = "TpY",
-    Callback = function(v) tpY = tonumber(v) or 5 end,
-})
-
-TabTp:CreateInput({
-    Name = "Z",
-    PlaceholderText = "0",
-    RemoveTextAfterFocusLost = false,
-    Flag = "TpZ",
-    Callback = function(v) tpZ = tonumber(v) or 0 end,
-})
-
+TabTp:CreateInput({Name="X",PlaceholderText="0",RemoveTextAfterFocusLost=false,Flag="TpX",Callback=function(v) tX=tonumber(v) or 0 end})
+TabTp:CreateInput({Name="Y",PlaceholderText="5",RemoveTextAfterFocusLost=false,Flag="TpY",Callback=function(v) tY=tonumber(v) or 5 end})
+TabTp:CreateInput({Name="Z",PlaceholderText="0",RemoveTextAfterFocusLost=false,Flag="TpZ",Callback=function(v) tZ=tonumber(v) or 0 end})
 TabTp:CreateButton({
-    Name = "Teleport to Coords",
-    Callback = function()
-        if root then
-            root.CFrame = CFrame.new(tpX, tpY, tpZ)
-            Rayfield:Notify({Title="Teleport", Content=string.format("%.1f, %.1f, %.1f", tpX, tpY, tpZ), Duration=3})
-        end
+    Name="Go to Coords",
+    Callback=function()
+        if root then root.CFrame=CFrame.new(tX,tY,tZ) end
+        Rayfield:Notify({Title="Teleport",Content=string.format("%.0f / %.0f / %.0f",tX,tY,tZ),Duration=3})
     end,
 })
 
--- ─── MISC ─────────────────────────────
-local TabMisc = Window:CreateTab("Misc", "settings")
+-- ─── MISC ─────────────────────────────────────────
+local TabMisc = Window:CreateTab("Misc", "shield")
 
-TabMisc:CreateSection("Anti-Kick")
-
+TabMisc:CreateSection("Protections")
 TabMisc:CreateToggle({
-    Name = "Anti-Kick",
-    CurrentValue = false,
-    Flag = "AntiKick",
-    Callback = function(v)
-        if v then
-            local mt = getrawmetatable(game)
-            local old = mt.__namecall
-            setreadonly(mt, false)
-            mt.__namecall = newcclosure(function(self, ...)
-                local method = getnamecallmethod()
-                if method == "Kick" and self == lp then return end
-                return old(self, ...)
-            end)
-            setreadonly(mt, true)
-            Rayfield:Notify({Title="Anti-Kick", Content="Enabled", Duration=3})
-        end
-    end,
-})
-
-TabMisc:CreateSection("View")
-
-TabMisc:CreateToggle({
-    Name = "Full Bright",
-    CurrentValue = false,
-    Flag = "FullBright",
-    Callback = function(v)
-        if v then
-            local lighting = game:GetService("Lighting")
-            lighting.Brightness = 2
-            lighting.ClockTime  = 14
-            lighting.FogEnd     = 1e9
-            lighting.GlobalShadows = false
-            lighting.Ambient     = Color3.fromRGB(255,255,255)
-            lighting.OutdoorAmbient = Color3.fromRGB(255,255,255)
-        end
-    end,
-})
-
-TabMisc:CreateSection("Server Hop")
-
-TabMisc:CreateButton({
-    Name = "Server Hop",
-    Callback = function()
-        if not httpRequest then
-            Rayfield:Notify({Title="Server Hop", Content="HTTP not supported by your executor", Duration=4})
-            return
-        end
-        local ok2, res = pcall(function()
-            return httpRequest({
-                Url    = string.format(
-                    "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100",
-                    game.PlaceId
-                ),
-                Method = "GET",
-            })
+    Name="Anti-Kick", CurrentValue=false, Flag="AntiKick",
+    Callback=function(v)
+        if not v then return end
+        local mt=getrawmetatable(game)
+        local old=mt.__namecall
+        setreadonly(mt,false)
+        mt.__namecall=newcclosure(function(self,...)
+            if getnamecallmethod()=="Kick" and self==lp then return end
+            return old(self,...)
         end)
-        if ok2 and res and res.Body then
-            local ok3, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
-            if ok3 and data and data.data then
-                for _, srv in ipairs(data.data) do
-                    if srv.id ~= game.JobId and srv.playing < srv.maxPlayers then
-                        TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, lp)
-                        return
+        setreadonly(mt,true)
+        Rayfield:Notify({Title="Anti-Kick",Content="Enabled",Duration=3})
+    end,
+})
+TabMisc:CreateToggle({
+    Name="Full Bright", CurrentValue=false, Flag="FullBright",
+    Callback=function(v)
+        if not v then return end
+        local L=game:GetService("Lighting")
+        L.Brightness=2; L.ClockTime=14; L.FogEnd=1e9
+        L.GlobalShadows=false
+        L.Ambient=Color3.fromRGB(255,255,255)
+        L.OutdoorAmbient=Color3.fromRGB(255,255,255)
+    end,
+})
+
+TabMisc:CreateSection("Server")
+TabMisc:CreateButton({
+    Name="Server Hop",
+    Callback=function()
+        if httpRequest then
+            local ok2,res=pcall(function()
+                return httpRequest({Url=string.format(
+                    "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100",
+                    game.PlaceId),Method="GET"})
+            end)
+            if ok2 and res and res.Body then
+                local ok3,data=pcall(function() return HttpService:JSONDecode(res.Body) end)
+                if ok3 and data and data.data then
+                    for _,srv in ipairs(data.data) do
+                        if srv.id~=game.JobId and srv.playing<srv.maxPlayers then
+                            TeleportService:TeleportToPlaceInstance(game.PlaceId,srv.id,lp)
+                            return
+                        end
                     end
                 end
             end
         end
-        -- fallback
-        TeleportService:Teleport(game.PlaceId, lp)
+        TeleportService:Teleport(game.PlaceId,lp)
     end,
 })
 
--- ─── ADMIN TOOLS ──────────────────────
+-- ─── ADMIN ────────────────────────────────────────
 local TabAdmin = Window:CreateTab("Admin Tools", "terminal")
 
 TabAdmin:CreateSection("Remote Scanner")
 
 TabAdmin:CreateButton({
-    Name = "Print All Remotes (F9 console)",
-    Callback = function()
-        local list = {}
-        local function scan(parent, path, depth)
-            if depth > 7 then return end
-            for _, v in ipairs(parent:GetChildren()) do
-                local p = path.."/"..v.Name
+    Name="Print ALL Remotes  (F9)",
+    Callback=function()
+        local list={}
+        local function w(p,path,d)
+            if d>7 then return end
+            for _,v in ipairs(p:GetChildren()) do
+                local np=path.."/"..v.Name
                 if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
-                    table.insert(list, v.ClassName.." | "..p)
+                    list[#list+1]=v.ClassName.." | "..np
                 end
-                scan(v, p, depth + 1)
+                w(v,np,d+1)
             end
         end
-        scan(game, "game", 0)
-        print("\n=== ROLLBREAKER: ALL REMOTES ===")
-        for _, line in ipairs(list) do print(line) end
-        print("=== TOTAL: "..#list.." ===\n")
-        Rayfield:Notify({Title="Admin", Content=#list.." remotes printed to F9 console", Duration=5})
+        w(game,"game",0)
+        print("\n=== ROLLBREAKER REMOTES ("..#list..") ===")
+        for _,l in ipairs(list) do print(l) end
+        print("====================================\n")
+        Rayfield:Notify({Title="Remotes",Content=#list.." remotes → F9",Duration=5})
     end,
 })
 
 TabAdmin:CreateButton({
-    Name = "Print Player DataStore Keys",
-    Callback = function()
-        print("\n=== PLAYER DATA ===")
-        local function printData(inst, indent)
-            for _, v in ipairs(inst:GetChildren()) do
-                print(string.rep("  ", indent)..v.ClassName.." "..v.Name.." = "..tostring(v.Value or ""))
-                printData(v, indent+1)
+    Name="Print GUI Buttons  (F9)",
+    Callback=function()
+        local list={}
+        for _,v in ipairs(lp.PlayerGui:GetDescendants()) do
+            if v:IsA("TextButton") or v:IsA("ImageButton") then
+                list[#list+1]=v.ClassName.." '"..v.Name.."' text='"..(v:IsA("TextButton") and v.Text or "").."' @ "..v:GetFullName()
             end
         end
-        printData(lp, 0)
-        print("=== END ===\n")
-        Rayfield:Notify({Title="Admin", Content="Player data printed to F9 console", Duration=4})
+        print("\n=== GUI BUTTONS ("..#list..") ===")
+        for _,l in ipairs(list) do print(l) end
+        print("====================================\n")
+        Rayfield:Notify({Title="GUI Buttons",Content=#list.." buttons → F9",Duration=5})
     end,
 })
 
 TabAdmin:CreateButton({
-    Name = "Print ProximityPrompts",
-    Callback = function()
-        local list = {}
-        for _, v in ipairs(workspace:GetDescendants()) do
+    Name="Print ProximityPrompts  (F9)",
+    Callback=function()
+        local list={}
+        for _,v in ipairs(workspace:GetDescendants()) do
             if v:IsA("ProximityPrompt") then
-                table.insert(list, v.ActionText.." | "..v.ObjectText.." @ "..v:GetFullName())
+                list[#list+1]='"'..v.ActionText..'" | "'..v.ObjectText..'" @ '..v:GetFullName()
             end
         end
-        print("\n=== PROMPTS ===")
-        for _, l in ipairs(list) do print(l) end
-        print("=== TOTAL: "..#list.." ===\n")
-        Rayfield:Notify({Title="Admin", Content=#list.." prompts listed in F9", Duration=4})
+        print("\n=== PROMPTS ("..#list..") ===")
+        for _,l in ipairs(list) do print(l) end
+        print("====================================\n")
+        Rayfield:Notify({Title="Prompts",Content=#list.." prompts → F9",Duration=5})
+    end,
+})
+
+TabAdmin:CreateSection("Detected")
+
+TabAdmin:CreateButton({
+    Name="Show Detected Remotes",
+    Callback=function()
+        local msg=""
+        for k,v in pairs(R) do msg=msg..k..": "..v:GetFullName().."\n" end
+        if msg=="" then msg="None — use Print ALL Remotes above" end
+        print("[RollBreaker] Detected:\n"..msg)
+        Rayfield:Notify({Title="Detected",Content=msg,Duration=10})
     end,
 })
 
 TabAdmin:CreateButton({
-    Name = "Fire Roll Remote Manually",
-    Callback = function()
-        if Remotes.Roll then
-            pcall(function() Remotes.Roll:FireServer() end)
-            Rayfield:Notify({Title="Manual Fire", Content="Fired: "..Remotes.Roll.Name, Duration=3})
-        else
-            Rayfield:Notify({Title="Manual Fire", Content="No Roll remote detected — scan first", Duration=4})
-        end
+    Name="Re-scan Everything",
+    Callback=function()
+        pcall(scanRemotes)
+        pcall(findBoostGuiBtn)
+        local n=0; for _ in pairs(R) do n=n+1 end
+        Rayfield:Notify({
+            Title="Rescan done",
+            Content=n.." remotes | BoostGUI: "..(boostGuiBtn and boostGuiBtn.Name or "none"),
+            Duration=5,
+        })
     end,
 })
 
-TabAdmin:CreateSection("Detected Remotes")
+-- ═══════════════════════════════════════════════════
+--  STARTUP
+-- ═══════════════════════════════════════════════════
+local nFound = (function() local n=0; for _ in pairs(R) do n=n+1 end; return n end)()
 
-TabAdmin:CreateButton({
-    Name = "Show Detected Remotes",
-    Callback = function()
-        local msg = ""
-        for k, v in pairs(Remotes) do
-            msg = msg..k..": "..v:GetFullName().."\n"
-        end
-        if msg == "" then msg = "None detected. Use Re-scan or Print All." end
-        print("[RollBreaker] Detected remotes:\n"..msg)
-        Rayfield:Notify({Title="Detected", Content=msg, Duration=8})
-    end,
-})
-
--- ═══════════════════════════════════════
---  INIT NOTIFICATION
--- ═══════════════════════════════════════
 Rayfield:Notify({
-    Title   = "RollBreaker loaded",
-    Content = string.format("PlaceID: %d | Remotes found: %d", game.PlaceId, (function()
-        local n = 0
-        for _ in pairs(Remotes) do n=n+1 end
-        return n
-    end)()),
-    Duration = 6,
+    Title   = "RollBreaker v3 loaded",
+    Content = string.format("PlaceID %d | %d remotes detected\nTip: If Boost doesn't work, go Admin > Print ALL Remotes in F9", game.PlaceId, nFound),
+    Duration = 8,
 })
 
-print("[RollBreaker] Loaded. PlaceID:", game.PlaceId)
-print("[RollBreaker] Remotes detected:")
-for k, v in pairs(Remotes) do
-    print("  "..k.." -> "..v:GetFullName())
-end
+print("[RollBreaker v3]  PlaceID:", game.PlaceId)
+for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
+if boostGuiBtn then print("  BoostGUI -> "..boostGuiBtn:GetFullName()) end
