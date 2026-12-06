@@ -290,7 +290,7 @@ local function addSlider(tab, text, min, max, default, cb)
     corner(3, fill)
     local handle = new("Frame",{
         Size=UDim2.new(0,12,0,12),
-        Position=UDim2.new((default-min)/(max-min),−6,0.5,-6),
+        Position=UDim2.new((default-min)/(max-min),-6,0.5,-6),
         BackgroundColor3=Color3.fromRGB(255,255,255), ZIndex=2,
     }, track)
     corner(6, handle)
