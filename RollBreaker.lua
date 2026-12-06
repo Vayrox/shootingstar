@@ -516,7 +516,7 @@ end
 --  STATE
 -- ===================================================
 local S = {
-    autoBoost=false, boostOnlyInRace=true,
+    autoBoost=true, boostOnlyInRace=true,
     fallbackInterval=0.22,
     autoDraw=false, drawDelay=0.5,
     autoCollect=false, collectDelay=2,
@@ -536,7 +536,11 @@ RunService.Heartbeat:Connect(function(dt)
         needleRetryTimer = needleRetryTimer + dt
         if needleRetryTimer >= 1.5 then
             needleRetryTimer = 0
+            local prev = rpmNeedle
             pcall(findRpmObjects)
+            if rpmNeedle and rpmNeedle ~= prev then
+                notify("Needle found!","Precision mode active, zone "..RPM_ROT_MIN.."-"..RPM_ROT_MAX.."deg", 4)
+            end
         end
     else
         needleRetryTimer = 0
@@ -627,7 +631,7 @@ end)
 local tBoost = makeTab("BOOST")
 addLabel(tBoost, "Precision Boost")
 
-addToggle(tBoost,"Auto Boost (perfect zone only)",false,function(v)
+addToggle(tBoost,"Auto Boost (perfect zone only)",true,function(v)
     S.autoBoost=v; wasInZone=false; zoneFired=false; fallbackTimer=0
     if v then
         local mode=(rpmNeedle or rpmValue) and "Precision (gauge found)" or "Timed fallback"
@@ -867,9 +871,9 @@ switchTab(TABS["BOOST"])
 
 -- startup notification
 local nFound=0; for _ in pairs(R) do nFound=nFound+1 end
-notify("RollBreaker v5.7 loaded",
-    string.format("PlaceID %d | %d remotes | Zone: %.0f to %.0f deg",
-        game.PlaceId, nFound, RPM_ROT_MIN, RPM_ROT_MAX),
-    7)
-print("[RollBreaker v5.7] PlaceID:", game.PlaceId)
+notify("RollBreaker v5.8 loaded",
+    string.format("%d remotes | AutoBoost ON | Zone %.0f-%.0f deg | Waiting for race",
+        nFound, RPM_ROT_MIN, RPM_ROT_MAX),
+    8)
+print("[RollBreaker v5.8] PlaceID:", game.PlaceId)
 for k,v in pairs(R) do print("  "..k.." -> "..v:GetFullName()) end
