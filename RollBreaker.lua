@@ -397,6 +397,7 @@ pcall(findBoostGuiBtn)
 -- ===================================================
 local boostCount = 0
 local lastMethod = "none"
+local firstBoostFired = false
 
 local function fireBoost()
     local fired = false
@@ -419,7 +420,13 @@ local function fireBoost()
             end
         end
     end
-    if fired then boostCount = boostCount + 1 end
+    if fired then
+        boostCount = boostCount + 1
+        if not firstBoostFired then
+            firstBoostFired = true
+            notify("BOOST FIRED!", "Method: "..lastMethod, 3)
+        end
+    end
     return fired
 end
 
@@ -466,10 +473,12 @@ end
 --  RACE STATE
 -- ===================================================
 local function checkRaceState()
-    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+    -- DragRaceHud ScreenGui only exists during drag races
+    if lp.PlayerGui:FindFirstChild("DragRaceHud") then return true end
+    -- Fallback: any race-named ScreenGui
+    for _, v in ipairs(lp.PlayerGui:GetChildren()) do
         local n = v.Name:lower()
-        if (n:find("rpm") or n:find("drag") or n:find("race") or n:find("round"))
-           and (v:IsA("Frame") or v:IsA("ScreenGui")) and v.Visible then
+        if v:IsA("ScreenGui") and (n:find("race") or n:find("drag") or n:find("rpm")) then
             return true
         end
     end
@@ -760,6 +769,21 @@ addButton(tAdmin,"Re-scan Remotes",function()
     local n=0; for _ in pairs(R) do n=n+1 end
     local names={}; for k,v in pairs(R) do names[#names+1]=k..":"..v.Name end
     notify("Re-scanned",n.." remotes: "..table.concat(names,", "))
+end)
+
+addButton(tAdmin,"Fire Boost NOW (test)",function()
+    local ok = fireBoost()
+    if not ok then
+        notify("Fire Boost","No remote found — check remotes")
+    end
+end)
+
+addButton(tAdmin,"Race State Check (F9)",function()
+    local inRace = checkRaceState()
+    local needle = rpmNeedle and rpmNeedle.Parent and "FOUND rot="..string.format("%.1f",rpmNeedle.Rotation) or "nil"
+    local zone = inPerfectZone()
+    print(string.format("[RB] inRace=%s needle=%s zone=%s", tostring(inRace), needle, tostring(zone)))
+    notify("State", string.format("race=%s zone=%s", tostring(inRace), tostring(zone)), 5)
 end)
 
 addButton(tAdmin,"Print RPM Live 10s (F9)",function()
