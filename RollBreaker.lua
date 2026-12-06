@@ -30,10 +30,38 @@ local httpRequest = (typeof(request)  =="function" and request)
 -- ═══════════════════════════════════════════════════
 --  Rayfield
 -- ═══════════════════════════════════════════════════
-local ok, Rayfield = pcall(function()
-    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
-end)
-if not ok then warn("[RollBreaker] Rayfield failed:", Rayfield) return end
+-- Visible error helper (shows on screen, not just F9)
+local function showError(msg)
+    warn("[RollBreaker] "..msg)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title    = "RollBreaker ERROR",
+            Text     = msg,
+            Duration = 15,
+        })
+    end)
+end
+
+-- Try multiple Rayfield mirrors
+local Rayfield
+local mirrors = {
+    "https://sirius.menu/rayfield",
+    "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source.lua",
+}
+for _, url in ipairs(mirrors) do
+    local ok, result = pcall(function()
+        return loadstring(game:HttpGet(url, true))()
+    end)
+    if ok and result then
+        Rayfield = result
+        break
+    end
+end
+
+if not Rayfield then
+    showError("Rayfield failed to load.\nCheck: 1) HTTP enabled in executor\n2) Allow sirius.menu in executor settings")
+    return
+end
 
 local Window = Rayfield:CreateWindow({
     Name              = "RollBreaker  v4",
