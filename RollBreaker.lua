@@ -109,6 +109,22 @@ local closeBtn = new("TextButton",{
 corner(6, closeBtn)
 closeBtn.MouseButton1Click:Connect(function() win.Visible = false end)
 
+local minimized = false
+local minBtn = new("TextButton",{
+    Size=UDim2.new(0,24,0,24), Position=UDim2.new(1,-58,0.5,-12),
+    BackgroundColor3=C.btnBg, Font=Enum.Font.GothamBold,
+    TextColor3=C.text, Text="-", TextSize=16, ZIndex=3,
+}, titleBar)
+corner(6, minBtn)
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    local targetH = minimized and 36 or 500
+    minBtn.Text = minimized and "+" or "-"
+    TweenService:Create(win, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+        Size = UDim2.new(0, 420, 0, targetH)
+    }):Play()
+end)
+
 titleBar.InputBegan:Connect(function(inp)
     if inp.UserInputType==Enum.UserInputType.MouseButton1 then
         dragging=true; dStart=inp.Position; dPos=win.Position
