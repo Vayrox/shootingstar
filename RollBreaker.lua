@@ -794,6 +794,58 @@ addButton(tAdmin,"Scan Gauge Structure (F9)",function()
     notify("Gauge scan done","Check F9 for structure")
 end)
 
+addButton(tAdmin,"Watch GUI Changes 10s (F9)",function()
+    local snapshots = {}
+    for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+        if v:IsA("GuiObject") then
+            local ok, rot = pcall(function() return v.Rotation end)
+            local ok2, vis = pcall(function() return v.Visible end)
+            snapshots[v] = {
+                rot = ok and rot or 0,
+                vis = ok2 and vis or false,
+            }
+        end
+    end
+    local changeCount = 0
+    local done = false
+    local startT = tick()
+    notify("GUI Watcher","Watching 10s — start a race now!")
+    RunService.Heartbeat:Connect(function()
+        if done then return end
+        if tick()-startT >= 10 then
+            done = true
+            if changeCount == 0 then print("[RB Watch] No GUI changes detected in 10s") end
+            print("[RB Watch] Watch ended")
+            return
+        end
+        for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
+            if v:IsA("GuiObject") then
+                local snap = snapshots[v]
+                local ok, rot = pcall(function() return v.Rotation end)
+                local ok2, vis = pcall(function() return v.Visible end)
+                local curRot = ok and rot or 0
+                local curVis = ok2 and vis or false
+                if snap then
+                    if math.abs(curRot - snap.rot) > 0.5 then
+                        changeCount = changeCount + 1
+                        print(string.format("[RB ROT] %s rot %.1f->%.1f", v:GetFullName(), snap.rot, curRot))
+                        snap.rot = curRot
+                    end
+                    if curVis ~= snap.vis then
+                        changeCount = changeCount + 1
+                        print(string.format("[RB VIS] %s vis %s->%s", v:GetFullName(), tostring(snap.vis), tostring(curVis)))
+                        snap.vis = curVis
+                    end
+                else
+                    changeCount = changeCount + 1
+                    print(string.format("[RB NEW] %s %s rot=%.1f vis=%s", v:GetFullName(), v.ClassName, curRot, tostring(curVis)))
+                    snapshots[v] = {rot=curRot, vis=curVis}
+                end
+            end
+        end
+    end)
+end)
+
 -- activate first tab
 switchTab(TABS["BOOST"])
 
