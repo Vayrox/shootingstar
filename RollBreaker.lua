@@ -65,14 +65,17 @@ local toastBody = new("TextLabel",{
     TextColor3=C.dim, TextSize=11, TextXAlignment=Enum.TextXAlignment.Left,
     Text="", ZIndex=2, TextWrapped=true,
 }, toastFrame)
-local toastConn
+local notifyId = 0
 local function notify(title, body, dur)
-    if toastConn then toastConn:Disconnect() end
+    notifyId = notifyId + 1
+    local myId = notifyId
     toastTitle.Text = title or ""
     toastBody.Text  = body  or ""
     TweenService:Create(toastFrame,TweenInfo.new(0.2),{BackgroundTransparency=0}):Play()
-    toastConn = task.delay(dur or 4, function()
-        TweenService:Create(toastFrame,TweenInfo.new(0.3),{BackgroundTransparency=1}):Play()
+    task.delay(dur or 4, function()
+        if notifyId == myId then
+            TweenService:Create(toastFrame,TweenInfo.new(0.3),{BackgroundTransparency=1}):Play()
+        end
     end)
 end
 
@@ -115,7 +118,7 @@ titleBar.InputEnded:Connect(function(inp)
     if inp.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
 end)
 UserInputService.InputChanged:Connect(function(inp)
-    if dragging and inp.UserInputType==Enum.UserInputType.MouseMoved then
+    if dragging and inp.UserInputType==Enum.UserInputType.MouseMovement then
         local d=inp.Position-dStart
         win.Position=UDim2.new(dPos.X.Scale,dPos.X.Offset+d.X,dPos.Y.Scale,dPos.Y.Offset+d.Y)
     end
@@ -300,7 +303,7 @@ local function addSlider(tab, text, min, max, default, cb)
         if inp.UserInputType==Enum.UserInputType.MouseButton1 then sliding=false end
     end)
     UserInputService.InputChanged:Connect(function(inp)
-        if sliding and inp.UserInputType==Enum.UserInputType.MouseMoved then
+        if sliding and inp.UserInputType==Enum.UserInputType.MouseMovement then
             setVal(inp.Position.X)
         end
     end)
@@ -339,6 +342,17 @@ local function scanRemotes()
     walk(game, 0)
 end
 pcall(scanRemotes)
+
+-- Hardcoded lookup for confirmed Roll for Cars remotes
+-- (overrides keyword scan with exact names from the game)
+local function findKnown(name)
+    local rs = game:GetService("ReplicatedStorage")
+    local rem = rs:FindFirstChild("Remotes")
+    return rem and rem:FindFirstChild(name) or nil
+end
+R.Boost   = findKnown("PressUpdate")  or R.Boost
+R.Draw    = findKnown("RollRequest")  or R.Draw
+R.Collect = findKnown("IndexCollect") or findKnown("DailyClaim") or R.Collect
 
 local boostGuiBtn = nil
 local function findBoostGuiBtn()
