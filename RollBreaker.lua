@@ -192,6 +192,18 @@ local function makeTab(name)
     return tab
 end
 
+local function switchTab(tab)
+    if activeTab then
+        activeTab.scroll.Visible = false
+        TweenService:Create(activeTab.indicator,TweenInfo.new(0.15),{Size=UDim2.new(0,0,0,2)}):Play()
+        activeTab.btn.TextColor3 = C.dim
+    end
+    activeTab = tab
+    tab.scroll.Visible = true
+    TweenService:Create(tab.indicator,TweenInfo.new(0.15),{Size=UDim2.new(0.7,0,0,2)}):Play()
+    tab.btn.TextColor3 = C.text
+end
+
 local function updateCanvas(tab)
     tab.scroll.CanvasSize = UDim2.new(0,0,0,tab.layout.AbsoluteContentSize.Y+16)
 end
@@ -397,7 +409,6 @@ local function fireBoost()
     end
     if not boostGuiBtn then pcall(findBoostGuiBtn) end
     if boostGuiBtn and boostGuiBtn.Parent then
-        pcall(function() boostGuiBtn.MouseButton1Click:Fire() end)
         lastMethod = "GUI:"..boostGuiBtn.Name; fired = true
     end
     if not fired then
@@ -426,7 +437,6 @@ local function fireDraw()
     end
     for _, v in ipairs(lp.PlayerGui:GetDescendants()) do
         if (v:IsA("TextButton") or v:IsA("ImageButton")) and matchKW(v.Name, DRAW_KW) then
-            pcall(function() v.MouseButton1Click:Fire() end)
             drawCount = drawCount + 1; return true
         end
     end
@@ -785,7 +795,7 @@ addButton(tAdmin,"Scan Gauge Structure (F9)",function()
 end)
 
 -- activate first tab
-TABS["BOOST"].btn.MouseButton1Click:Fire()
+switchTab(TABS["BOOST"])
 
 -- startup notification
 local nFound=0; for _ in pairs(R) do nFound=nFound+1 end
